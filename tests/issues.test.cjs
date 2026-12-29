@@ -122,8 +122,17 @@ test('#20 #12 stale storage cannot undo volume events and dragging wins', () => 
 test('volume reads and live-syncs from NCM 3.1.46 Redux playing.playingVolume', () => {
 	const playing = { playingVolume: 0.35 };
 	const listeners = new Set();
+	const dispatched = [];
+	const channelCalls = [];
 	const store = {
 		getState: () => ({ playing }),
+		dispatch(action) {
+			dispatched.push(action);
+			if (action?.type === 'playing/onVolumeUpdate') {
+				playing.playingVolume = action.payload.playingVolume;
+				listeners.forEach(fn => fn());
+			}
+		},
 		subscribe(fn) {
 			listeners.add(fn);
 			return () => listeners.delete(fn);
@@ -136,10 +145,15 @@ test('volume reads and live-syncs from NCM 3.1.46 Redux playing.playingVolume', 
 	const api = load('ncm-compat.js', {
 		document: doc,
 		window: { addEventListener() {}, removeEventListener() {}, setInterval() { return 1; }, clearInterval() {} },
-		channel: { registerCall() {} },
+		channel: { registerCall() {}, call(name, cb, args) { channelCalls.push([name, args]); } },
 	});
 	assert.equal(api.getCurrentVolumeFromPlayer(), 0.35);
 	assert.equal(api.getInitialVolume(), 0.35);
+	assert.equal(api.setPlayerVolume(0), true);
+	assert.deepEqual(dispatched, [{ type: 'playing/onVolumeUpdate', payload: { playingVolume: 0 } }]);
+	assert.deepEqual(channelCalls, [['audioplayer.setVolume', ['', '', 0]]]);
+	assert.equal(api.getCurrentVolumeFromPlayer(), 0);
+	playing.playingVolume = 0.35;
 	const unsubscribe = api.subscribeVolume(value => received.push(value), () => dragging);
 	playing.playingVolume = 0.8;
 	listeners.forEach(fn => fn());
@@ -308,6 +322,72 @@ test('#3 both progress consumers share one channel.registerCall slot without clo
 	assert.deepEqual(events, ['a', 'b', 'b']);
 });
 
+test('#3 channel.registerCall multiplexer preserves Taskbar-Lyrics, late plugins, pre-existing nej stubs, and websdk isolation', () => {
+	const originalCalls = [];
+	const registeredNej = new Map();
+	const registeredWebsdk = new Map();
+	const channel = {
+		registerCall: (eventName, fn) => {
+			originalCalls.push([eventName, fn?._from ?? 'nej']);
+			if (fn?._from === 'websdk') {
+				registeredWebsdk.set(eventName, fn);
+			} else {
+				registeredNej.set(eventName, fn);
+			}
+		},
+	};
+	const events = [];
+	const preExistingLoad = () => events.push('pre-load');
+	const window = {
+		legacyNativeCmder: {
+			_envAdapter: {
+				registerCallStubs: {
+					'audioplayer.onLoad': { nej: preExistingLoad },
+				},
+			},
+		},
+	};
+	const api = load('ncm-compat.js', { channel, window });
+
+	// 1. Taskbar-Lyrics registers after ncm-compat.js loads, then RNPN registers
+	const taskbarFn = (id, pos) => events.push(`taskbar:${id}:${pos}`);
+	const rnpFn = (id, pos) => events.push(`rnp:${id}:${pos}`);
+	channel.registerCall('audioplayer.onPlayProgress', taskbarFn);
+	api.appendRegisterCall('PlayProgress', 'audioplayer', rnpFn);
+	assert.equal(originalCalls.filter(([name, from]) => name === 'audioplayer.onPlayProgress' && from === 'nej').length, 1);
+	registeredNej.get('audioplayer.onPlayProgress')('101', 12.5);
+	assert.deepEqual(events, ['taskbar:101:12.5', 'rnp:101:12.5']);
+
+	// 2. Late plugin registers after RNPN
+	const laterFn = (id, pos) => events.push(`later:${id}:${pos}`);
+	channel.registerCall('audioplayer.onPlayProgress', laterFn);
+	events.length = 0;
+	registeredNej.get('audioplayer.onPlayProgress')('101', 13.0);
+	assert.deepEqual(events, ['taskbar:101:13', 'rnp:101:13', 'later:101:13']);
+
+	// 3. Removing RNPN listener leaves other plugins receiving events
+	api.removeRegisterCall('PlayProgress', 'audioplayer', rnpFn);
+	events.length = 0;
+	registeredNej.get('audioplayer.onPlayProgress')('101', 13.5);
+	assert.deepEqual(events, ['taskbar:101:13.5', 'later:101:13.5']);
+
+	// 4. websdk slot bypasses multiplexer
+	const websdkFn = () => events.push('websdk');
+	websdkFn._from = 'websdk';
+	channel.registerCall('audioplayer.onPlayProgress', websdkFn);
+	assert.equal(registeredWebsdk.get('audioplayer.onPlayProgress'), websdkFn);
+	events.length = 0;
+	registeredWebsdk.get('audioplayer.onPlayProgress')();
+	assert.deepEqual(events, ['websdk']);
+
+	// 5. Pre-existing nej stub before RNPN registers is preserved and invoked first
+	const rnpLoadFn = () => events.push('rnp-load');
+	api.appendRegisterCall('Load', 'audioplayer', rnpLoadFn);
+	events.length = 0;
+	registeredNej.get('audioplayer.onLoad')();
+	assert.deepEqual(events, ['pre-load', 'rnp-load']);
+});
+
 test('#11 isRnpLyricPageOpen returns false when document is hidden', () => {
 	const classes = new Set(['rnp-lyric-page-open']);
 	const document = {
@@ -450,4 +530,82 @@ test('isLightCoverPixels classifies bright and dark covers while ignoring transp
 	assert.equal(isLightCoverPixels(new Uint8ClampedArray([
 		255, 255, 255, 0,
 	])), false);
+});
+
+test('AMLL TTML parseTtmlTime handles hh:mm:ss.mmm, mm:ss.mmm, ss.mmm and ss.mmms', () => {
+	const api = load('amll-ttml.js');
+	assert.equal(api.parseTtmlTime('00:29.231'), 29231);
+	assert.equal(api.parseTtmlTime('01:02:03.450'), 3723450);
+	assert.equal(api.parseTtmlTime('12.5'), 12500);
+	assert.equal(api.parseTtmlTime('3.25s'), 3250);
+	assert.equal(api.parseTtmlTime(''), null);
+	assert.equal(api.parseTtmlTime('bad'), null);
+});
+
+test('AMLL TTML parseTtmlToYrcPayload converts word spans, spaces, roles, entities and skips x-bg', () => {
+	const api = load('amll-ttml.js');
+	const ttml = `<tt><body><div>
+		<p begin="00:01.000" end="00:04.000">
+			<span begin="00:01.000" end="00:01.500">故</span><span begin="00:01.500" end="00:02.000">事(a&amp;b)</span>
+			<span ttm:role="x-bg"><span begin="00:02.000" end="00:02.500">和声</span></span>
+			<span ttm:role="x-translation">Story &lt;1&gt;</span>
+			<span ttm:role="x-roman">gu shi</span>
+		</p>
+		<p begin="00:05.000" end="00:07.000">
+			<span begin="00:05.000" end="00:05.500">Hello</span> <span begin="00:05.500" end="00:06.200">world</span>
+		</p>
+	</div></body></tt>`;
+	const payload = api.parseTtmlToYrcPayload(ttml);
+	assert.equal(payload.source.name, 'AMLL TTML DB');
+	assert.equal(
+		payload.yrc.lyric,
+		'[1000,3000](1000,500,0)故(1500,500,0)事（a&b)\n[5000,2000](5000,500,0)Hello (5500,700,0)world'
+	);
+	assert.equal(payload.lrc.lyric, '[00:01.000]故事(a&b)\n[00:05.000]Hello world');
+	assert.equal(payload.tlyric.lyric, '[00:01.000]Story <1>');
+	assert.equal(payload.romalrc.lyric, '[00:01.000]gu shi');
+	// Line-only TTML without word timing returns null
+	assert.equal(api.parseTtmlToYrcPayload('<tt><body><p begin="00:01.000" end="00:02.000">Plain line</p></body></tt>'), null);
+});
+
+test('AMLL TTML fetchAmllTtmlLyrics caches hits, short-circuits 404, and falls back across mirrors', async () => {
+	const api = load('amll-ttml.js');
+	const sampleXml = '<tt><body><p begin="00:01.000" end="00:02.000"><span begin="00:01.000" end="00:02.000">Hi</span></p></body></tt>';
+
+	// 1. Network error on mirror 1 -> fallback to mirror 2 -> cached on second call
+	const calls1 = [];
+	const fetchFallback = async (url) => {
+		calls1.push(url);
+		if (calls1.length === 1) throw new Error('network error');
+		return { ok: true, status: 200, text: async () => sampleXml };
+	};
+	const first = await api.fetchAmllTtmlLyrics('186016', {
+		fetchImpl: fetchFallback,
+		mirrors: ['https://m1/{id}.ttml', 'https://m2/{id}.ttml'],
+	});
+	const second = await api.fetchAmllTtmlLyrics('186016', {
+		fetchImpl: fetchFallback,
+		mirrors: ['https://m1/{id}.ttml', 'https://m2/{id}.ttml'],
+	});
+	assert.equal(first.yrc.lyric, '[1000,1000](1000,1000,0)Hi');
+	assert.deepEqual(second, first);
+	assert.deepEqual(calls1, ['https://m1/186016.ttml', 'https://m2/186016.ttml']);
+
+	// 2. HTTP 404 short-circuits immediately and caches null
+	const calls2 = [];
+	const fetch404 = async (url) => {
+		calls2.push(url);
+		return { ok: false, status: 404, text: async () => '' };
+	};
+	const miss1 = await api.fetchAmllTtmlLyrics('999999', {
+		fetchImpl: fetch404,
+		mirrors: ['https://m1/{id}.ttml', 'https://m2/{id}.ttml'],
+	});
+	const miss2 = await api.fetchAmllTtmlLyrics('999999', {
+		fetchImpl: fetch404,
+		mirrors: ['https://m1/{id}.ttml', 'https://m2/{id}.ttml'],
+	});
+	assert.equal(miss1, null);
+	assert.equal(miss2, null);
+	assert.deepEqual(calls2, ['https://m1/999999.ttml']);
 });

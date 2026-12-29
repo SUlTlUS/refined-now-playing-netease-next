@@ -39,7 +39,7 @@ body.lyric-rotate .rnp-lyrics:not(.rnp-lyrics-overview-container) {
 		justify-content: center;
 		background: rgba(255, 255, 255, 0.14);
 		backdrop-filter: blur(24px);
-		border: 1px solid rgba(255, 255, 255, 0.1);
+		border: none;
 		box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
 		color: rgba(var(--rnp-accent-color-shade-2-rgb), 0.62);
 		font-size: 13px;
@@ -458,7 +458,7 @@ body.rnp-lyric-contributors-hide .rnp-lyrics {
 	color: rgba(var(--rnp-accent-color-shade-2-rgb, 255, 255, 255), 0.96);
 	background: rgba(255, 255, 255, 0.16);
 	backdrop-filter: blur(24px);
-	border: 1px solid rgba(255, 255, 255, 0.14);
+	border: none;
 	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
 	pointer-events: none;
 	animation: rnp-lyrics-copy-tip-fade 0.6s ease;

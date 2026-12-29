@@ -1,10 +1,13 @@
 import {
 	getCurrentProgressFromDom,
 	getCurrentVolumeFromPlayer,
+	getFavoriteButton,
 	getPlayerButton,
 	getPlayingState,
+	isCurrentSongLiked,
 	isPlayerPlaying,
 	isWindowMaximized,
+	jumpToAdjacentTrack,
 	maximizeWindow,
 	minimizeWindow,
 	seekPlayingPosition,
@@ -35,6 +38,7 @@ let controlsConfig = {
 
 let fullScreenClockTimer = 0;
 let shortcutToastTimer = 0;
+let lastNonZeroVolume = 0.5;
 let hasBoundKeyboardShortcuts = false;
 let hasBoundFullScreenChange = false;
 
@@ -452,6 +456,12 @@ export const bindWindowKeyboardShortcuts = () => {
 			showShortcutToast(wasPlaying ? '已暂停' : '继续播放');
 			return;
 		}
+		if ((event.code === 'ArrowLeft' || event.code === 'ArrowRight') && event.shiftKey) {
+			event.preventDefault();
+			jumpToAdjacentTrack(event.code === 'ArrowRight' ? 'next' : 'previous');
+			showShortcutToast(event.code === 'ArrowRight' ? '下一首' : '上一首');
+			return;
+		}
 		if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
 			const playingState = getPlayingState();
 			const rawDuration = Number(playingState?.resource?.duration ?? playingState?.duration ?? 0);
@@ -477,6 +487,27 @@ export const bindWindowKeyboardShortcuts = () => {
 			event.preventDefault();
 			setPlayerVolume(nextVolume);
 			showShortcutToast(`音量 ${Math.round(nextVolume * 100)}%`);
+			return;
+		}
+		if (event.code === 'KeyM') {
+			event.preventDefault();
+			const currentVolume = getCurrentVolumeFromPlayer() ?? 0.5;
+			if (currentVolume > 0.001) {
+				lastNonZeroVolume = currentVolume;
+				setPlayerVolume(0);
+				showShortcutToast('已静音');
+			} else {
+				const nextVolume = lastNonZeroVolume > 0.001 ? lastNonZeroVolume : 0.5;
+				setPlayerVolume(nextVolume);
+				showShortcutToast(`取消静音 · ${Math.round(nextVolume * 100)}%`);
+			}
+			return;
+		}
+		if (event.code === 'KeyL') {
+			event.preventDefault();
+			const wasLiked = isCurrentSongLiked();
+			getFavoriteButton()?.click();
+			showShortcutToast(wasLiked ? '已取消喜欢' : '已喜欢');
 			return;
 		}
 		if (event.code === 'KeyF') {

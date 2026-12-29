@@ -49,8 +49,6 @@ const normalizeClassName = (value) => {
 	}
 	return normalizeString(value);
 };
-const registeredEvents = new Set();
-const registeredCallbacks = new Map();
 
 export const getNCMStore = () => {
 	for (const getStore of ROOT_STORE_CANDIDATES) {
@@ -262,6 +260,16 @@ export const setPlayerVolume = (volume) => {
 		return false;
 	}
 	const normalizedVolume = Math.max(0, Math.min(1, numeric));
+	let dispatched = false;
+	const store = getNCMStore();
+	if (typeof store?.dispatch === 'function') {
+		try {
+			store.dispatch({ type: 'playing/onVolumeUpdate', payload: { playingVolume: normalizedVolume } });
+			dispatched = true;
+		} catch (error) {
+			console.debug('Failed to dispatch playing/onVolumeUpdate', error);
+		}
+	}
 	if (typeof legacyNativeCmder !== 'undefined' && typeof legacyNativeCmder?._envAdapter?.callAdapter === 'function') {
 		legacyNativeCmder._envAdapter.callAdapter('audioplayer.setVolume', () => {}, ['', '', normalizedVolume]);
 		return true;
@@ -270,7 +278,7 @@ export const setPlayerVolume = (volume) => {
 		channel.call('audioplayer.setVolume', () => {}, ['', '', normalizedVolume]);
 		return true;
 	}
-	return false;
+	return dispatched;
 };
 
 export const getCurrentVolumeFromPlayer = () => {
@@ -359,13 +367,15 @@ export const subscribeVolume = (setVolume, isDragging) => {
 	const unsubscribeStore = getNCMStore()?.subscribe?.(syncStoreVolumeState);
 	appendRegisterCall('Volume', 'audioplayer', onVolumeChange);
 	window.addEventListener('storage', syncVolumeState);
-	const volumeSyncTimer = window.setInterval(syncVolumeState, 700);
+	const volumeSyncTimer = unsubscribeStore ? null : window.setInterval(syncVolumeState, 700);
 
 	return () => {
 		unsubscribeStore?.();
 		removeRegisterCall('Volume', 'audioplayer', onVolumeChange);
 		window.removeEventListener('storage', syncVolumeState);
-		window.clearInterval(volumeSyncTimer);
+		if (volumeSyncTimer !== null) {
+			window.clearInterval(volumeSyncTimer);
+		}
 	};
 };
 
@@ -991,36 +1001,85 @@ export const isCurrentSongLiked = () => {
 	return false;
 };
 
-const dispatchRegisteredEvent = (eventName, args) => {
-	for (const callback of registeredCallbacks.get(eventName) ?? []) {
-		try {
-			callback(...args);
-		} catch (error) {
-			console.warn(`Failed to handle ${eventName}`, error);
-		}
+const ensureChannelRegisterCallMultiplexer = () => {
+	if (typeof channel === 'undefined' || typeof channel?.registerCall !== 'function') {
+		return null;
 	}
+	if (channel.registerCall.__rnpMultiplexer) {
+		return channel.registerCall.__rnpMultiplexer;
+	}
+
+	const originalRegisterCall = channel.registerCall;
+	const listenersByEvent = new Map();
+	const hookedEvents = new Set();
+
+	const dispatchEvent = (eventName, args) => {
+		for (const cb of Array.from(listenersByEvent.get(eventName) ?? [])) {
+			try {
+				cb(...args);
+			} catch (error) {
+				console.warn(`Failed to handle ${eventName}`, error);
+			}
+		}
+	};
+
+	const ensureHooked = (eventName, target) => {
+		if (hookedEvents.has(eventName)) {
+			return;
+		}
+		const preExisting = typeof window !== 'undefined'
+			? window?.legacyNativeCmder?._envAdapter?.registerCallStubs?.[eventName]?.nej
+			: undefined;
+		if (typeof preExisting === 'function' && !preExisting.__rnpFanout) {
+			listenersByEvent.get(eventName).add(preExisting);
+		}
+		const fanout = (...args) => dispatchEvent(eventName, args);
+		fanout.__rnpFanout = true;
+		// Register on channel's default ('nej') slot so NCM 3.1.46's 'websdk' slot stays intact.
+		originalRegisterCall.call(target ?? channel, eventName, fanout);
+		hookedEvents.add(eventName);
+	};
+
+	const addListener = (eventName, fn, target) => {
+		if (typeof fn !== 'function') {
+			return;
+		}
+		if (!listenersByEvent.has(eventName)) {
+			listenersByEvent.set(eventName, new Set());
+		}
+		ensureHooked(eventName, target);
+		listenersByEvent.get(eventName).add(fn);
+	};
+
+	const removeListener = (eventName, fn) => {
+		listenersByEvent.get(eventName)?.delete(fn);
+	};
+
+	const wrappedRegisterCall = function (eventName, fn, ...rest) {
+		const from = fn?._from ?? (rest.length > 0 ? rest[0] : undefined);
+		if ((from && from !== 'nej') || typeof fn !== 'function' || fn.__rnpFanout) {
+			return originalRegisterCall.call(this, eventName, fn, ...rest);
+		}
+		addListener(eventName, fn, this);
+	};
+	wrappedRegisterCall.__rnpMultiplexer = { addListener, removeListener };
+	channel.registerCall = wrappedRegisterCall;
+	return wrappedRegisterCall.__rnpMultiplexer;
 };
+
+ensureChannelRegisterCallMultiplexer();
 
 export const appendRegisterCall = (name, namespace, callback) => {
 	const eventName = `${namespace}.on${name}`;
-	if (!registeredEvents.has(eventName)) {
-		if (typeof channel === 'undefined' || typeof channel.registerCall !== 'function') return callback;
-		// Register on channel's default ('nej') slot so NCM 3.1.46's 'websdk' slot (outer progress bar) stays intact.
-		const dispatch = (...args) => dispatchRegisteredEvent(eventName, args);
-		channel.registerCall(eventName, dispatch);
-		registeredEvents.add(eventName);
+	const mux = ensureChannelRegisterCallMultiplexer();
+	if (!mux) {
+		return callback;
 	}
-
-	if (!registeredCallbacks.has(eventName)) {
-		registeredCallbacks.set(eventName, new Set());
-	}
-	registeredCallbacks.get(eventName).add(callback);
+	mux.addListener(eventName, callback, channel);
 	return callback;
 };
 
 export const removeRegisterCall = (name, namespace, callback) => {
 	const eventName = `${namespace}.on${name}`;
-	const callbacks = registeredCallbacks.get(eventName);
-	if (!callbacks?.delete(callback) || callbacks.size) return;
-	registeredCallbacks.delete(eventName);
+	channel?.registerCall?.__rnpMultiplexer?.removeListener(eventName, callback);
 };

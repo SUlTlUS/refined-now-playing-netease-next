@@ -15,7 +15,7 @@
 		background: rgba(24, 24, 28, 0.9);
 		color: rgba(255, 255, 255, 0.92);
 		backdrop-filter: saturate(1.4) blur(20px);
-		border: 1px solid rgba(255, 255, 255, 0.14);
+		border: none;
 		font-size: 15px;
 		left: 50%;
 		top: 50%;
@@ -85,7 +85,7 @@
 	button {
 		color: #fff;
 		padding: 8px 16px;
-		border: 1px solid rgba(255, 255, 255, 0.14);
+		border: none;
 		border-radius: 8px;
 		margin-top: 12px;
 		background: rgba(255, 255, 255, 0.14);
@@ -128,7 +128,7 @@
 		background: rgba(24, 24, 28, 0.88);
 		color: rgba(255, 255, 255, 0.92);
 		backdrop-filter: saturate(1.4) blur(20px);
-		border: 1px solid rgba(255, 255, 255, 0.14);
+		border: none;
 		box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
 		z-index: 10000;
 		border-radius: 12px;

@@ -20,13 +20,15 @@ export function MiniSongInfo(props) {
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
 			setAlbum((prev) => (prev === src ? prev : src));
 		};
+		const onCoverChange = (e) => {
+			const nextUrl = e.detail?.url;
+			if (!nextUrl || isPlaceholderCoverUrl(nextUrl)) return;
+			setAlbum((prev) => (prev === nextUrl ? prev : nextUrl));
+		};
 		updateAlbumIfReady();
-		const observer = new MutationObserver(updateAlbumIfReady);
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		image.addEventListener('load', updateAlbumIfReady);
+		document.addEventListener('rnp-cover-change', onCoverChange);
 		return () => {
-			observer.disconnect();
-			image.removeEventListener('load', updateAlbumIfReady);
+			document.removeEventListener('rnp-cover-change', onCoverChange);
 		};
 	}, [image, pageOpen]);
 

@@ -232,7 +232,9 @@ export const createSettingsMenuController = ({
 				applyV3LyricPageAlignment();
 				scheduleV3LyricPageInfoUpdate();
 			}, { animateLayout: true });
-			bindCheckboxToClass(rectangleCover, 'rectangle-cover', true);
+			bindCheckboxToClass(rectangleCover, 'rectangle-cover', true, (x) => {
+				document.dispatchEvent(new CustomEvent('rnp-rectangle-cover', { detail: x }));
+			});
 			bindSliderToFunction(albumSize, (x) => {
 				window.albumSize = resolveAlbumImageSize(x);
 				document.querySelectorAll('.n-single .cdimg img').forEach((img) => {
@@ -289,6 +291,7 @@ export const createSettingsMenuController = ({
 			const lyricRotate = getOptionDom('#lyric-rotate');
 			const rotateCurvature = getOptionDom('#rotate-curvature');
 			const karaokeAnimation = getOptionDom('#karaoke-animation');
+			const enableAmllTtmlDb = getOptionDom('#enable-amll-ttml-db');
 			const currentLyricAlignmentPercentage = getOptionDom('#current-lyric-alignment-percentage');
 			const lyricStagger = getOptionDom('#lyric-stagger');
 			const lyricAnimationTiming = getOptionDom('#lyric-animation-timing');
@@ -333,6 +336,11 @@ export const createSettingsMenuController = ({
 			bindSelectGroupToClasses(karaokeAnimation, 'float', (x) => `rnp-karaoke-animation-${x}`, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-karaoke-animation', { detail: x }));
 			});
+			if (enableAmllTtmlDb) {
+				bindCheckboxToFunction(enableAmllTtmlDb, () => {
+					document.dispatchEvent(new Event('rnp-lyric-format-changed'));
+				}, true);
+			}
 			bindSelectGroupToClasses(currentLyricAlignmentPercentage, '50', (x) => `rnp-current-lyric-alignment-${x}`, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-current-lyric-alignment-percentage', { detail: parseInt(x) }));
 			});

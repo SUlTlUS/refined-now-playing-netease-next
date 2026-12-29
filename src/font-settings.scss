@@ -19,7 +19,7 @@
 		min-height: 40px;
 		padding: 6px 10px;
 		border-radius: 8px;
-		border: 1px solid rgba(255, 255, 255, 0.24);
+		border: 1px solid transparent;
 		background: rgba(255, 255, 255, 0.08);
 		cursor: text;
 		transition: border-color 0.18s ease, background-color 0.18s ease;
@@ -90,7 +90,6 @@
 		list-style: none;
 		overflow-y: auto;
 		border-radius: 8px;
-		border: 1px solid rgba(255, 255, 255, 0.16);
 		background: rgba(28, 28, 32, 0.94);
 		backdrop-filter: blur(18px);
 		box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
@@ -121,16 +120,15 @@
 		.rnp-font-preset-button {
 			color: rgba(255, 255, 255, 0.9);
 			background: rgba(255, 255, 255, 0.1);
-			border: 1px solid rgba(255, 255, 255, 0.14);
+			border: none;
 			padding: 5px 10px;
 			border-radius: 7px;
 			margin-left: 10px;
 			font-size: 90%;
 			cursor: pointer;
-			transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+			transition: background-color 0.18s ease, color 0.18s ease;
 			&:hover {
 				background: rgba(255, 255, 255, 0.18);
-				border-color: rgba(255, 255, 255, 0.24);
 				color: #fff;
 			}
 		}
@@ -143,16 +141,15 @@
 			justify-content: center;
 			color: rgba(255, 255, 255, 0.9);
 			background: rgba(255, 255, 255, 0.1);
-			border: 1px solid rgba(255, 255, 255, 0.14);
+			border: none;
 			padding: 5px 8px;
 			border-radius: 7px;
 			margin-left: 10px;
 			font-size: 90%;
 			cursor: pointer;
-			transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+			transition: background-color 0.18s ease, color 0.18s ease;
 			&:hover {
 				background: rgba(255, 255, 255, 0.18);
-				border-color: rgba(255, 255, 255, 0.24);
 				color: #fff;
 			}
 			svg {

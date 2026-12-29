@@ -20,18 +20,21 @@ export function Background(props) {
 	useEffect(() => {
 		if (!pageOpen) return;
 		const updateUrlIfReady = () => {
+			if (!image) return;
 			const src = image.currentSrc || image.src;
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
 			setUrl(src);
 		};
+		const onCoverChange = (e) => {
+			const nextUrl = e.detail?.url;
+			if (!nextUrl || isPlaceholderCoverUrl(nextUrl)) return;
+			setUrl(nextUrl);
+		};
 		updateUrlIfReady();
-		const observer = new MutationObserver(updateUrlIfReady);
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		image.addEventListener('load', updateUrlIfReady);
+		document.addEventListener('rnp-cover-change', onCoverChange);
 		return () => {
-			observer.disconnect();
-			image.removeEventListener('load', updateUrlIfReady);
-		}
+			document.removeEventListener('rnp-cover-change', onCoverChange);
+		};
 	}, [image, pageOpen]);
 
 	useEffect(() => {

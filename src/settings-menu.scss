@@ -12,7 +12,7 @@
 	.rnp-checkbox {
 		appearance: none;
 		background-color: rgba(255, 255, 255, 0.16);
-		border: 1px solid rgba(255, 255, 255, 0.12);
+		border: none;
 		border-radius: 72px;
 		box-sizing: border-box;
 		flex-shrink: 0;
@@ -20,7 +20,7 @@
 		margin: 0;
 		position: relative;
 		width: 36px;
-		transition: background-color 0.18s ease, border-color 0.18s ease;
+		transition: background-color 0.18s ease;
 		&::before {
 			bottom: -6px;
 			content: "";
@@ -35,9 +35,9 @@
 			box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
 			content: "";
 			height: 14px;
-			left: 2px;
+			left: 3px;
 			position: absolute;
-			top: 2px;
+			top: 3px;
 			width: 14px;
 			transition: left 0.18s ease, background-color 0.18s ease;
 		}
@@ -46,10 +46,9 @@
 		}
 		&:checked {
 			background-color: var(--rnp-accent-color);
-			border-color: transparent;
 			&::after {
 				background-color: #fff;
-				left: 18px;
+				left: 19px;
 			}
 			&:hover {
 				background-color: var(--rnp-accent-color);
@@ -207,7 +206,6 @@
 	padding: 3px;
 	border-radius: 10px;
 	background: rgba(255, 255, 255, 0.08);
-	border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .rnp-select-group-btn {
 	flex: 1;
@@ -257,21 +255,19 @@
 		button:not(.rnp-slider-reset) {
 			opacity: 1;
 			background: rgba(255, 255, 255, 0.1);
-			border: 1px solid rgba(255, 255, 255, 0.12);
+			border: none;
 			color: #fff;
 			aspect-ratio: 1/1;
 			height: 26px;
 			font-size: 16px;
 			border-radius: 7px;
 			cursor: pointer;
-			transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
+			transition: background-color 0.18s ease, transform 0.15s ease;
 			&:hover {
 				background: rgba(255, 255, 255, 0.18);
-				border-color: rgba(255, 255, 255, 0.22);
 			}
 			&.active {
 				background: var(--rnp-accent-color);
-				border-color: transparent;
 			}
 		}
 		label {
@@ -314,7 +310,6 @@
 	font-size: 14px;
 	backdrop-filter: blur(28px) saturate(1.25);
 	background: rgba(255, 255, 255, 0.14);
-	border: 1px solid rgba(255, 255, 255, 0.14);
 	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
 	border-radius: 14px;
 	transition: opacity 0.22s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);

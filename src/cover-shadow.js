@@ -27,13 +27,15 @@ export function CoverShadow(props) {
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
 			setUrl((prev) => (prev === src ? prev : src));
 		};
+		const onCoverChange = (e) => {
+			const nextUrl = e.detail?.url;
+			if (!nextUrl || isPlaceholderCoverUrl(nextUrl)) return;
+			setUrl((prev) => (prev === nextUrl ? prev : nextUrl));
+		};
 		updateUrlIfReady();
-		const observer = new MutationObserver(updateUrlIfReady);
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		image.addEventListener('load', updateUrlIfReady);
+		document.addEventListener('rnp-cover-change', onCoverChange);
 		return () => {
-			observer.disconnect();
-			image.removeEventListener('load', updateUrlIfReady);
+			document.removeEventListener('rnp-cover-change', onCoverChange);
 		};
 	}, [image, pageOpen]);
 
@@ -42,11 +44,13 @@ export function CoverShadow(props) {
 		const syncRectangle = () => {
 			setRectangleCover(document.body.classList.contains('rectangle-cover'));
 		};
-		const observer = new MutationObserver(syncRectangle);
-		observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+		const onRectangleCover = (e) => {
+			setRectangleCover(Boolean(e.detail));
+		};
 		syncRectangle();
+		document.addEventListener('rnp-rectangle-cover', onRectangleCover);
 		return () => {
-			observer.disconnect();
+			document.removeEventListener('rnp-rectangle-cover', onRectangleCover);
 		};
 	}, [pageOpen]);
 

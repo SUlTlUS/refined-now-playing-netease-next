@@ -18,7 +18,7 @@
 		background: rgba(24, 24, 28, 0.88);
 		color: rgba(255, 255, 255, 0.92);
 		backdrop-filter: saturate(1.4) blur(18px);
-		border: 1px solid rgba(255, 255, 255, 0.12);
+		border: none;
 		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 		padding: 25px 30px;
 		border-radius: 14px;
@@ -104,7 +104,7 @@
 			.rnp-whats-new-button {
 				color: #fff;
 				background: rgba(255, 255, 255, 0.16);
-				border: 1px solid rgba(255, 255, 255, 0.12);
+				border: none;
 				font-size: 18px;
 				padding: 8px 15px;
 				border-radius: 8px;

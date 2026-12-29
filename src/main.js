@@ -2,7 +2,7 @@ import './styles.scss';
 import './exclusive-modes.scss';
 import './experimental.scss';
 import manifest from './manifest.json';
-import { getSetting, copyTextToClipboard } from './utils.js';
+import { getSetting, copyTextToClipboard, isPlaceholderCoverUrl } from './utils.js';
 import { calcAccentColor } from './accent-color.js';
 import {
 	EMPTY_IMAGE_URL,
@@ -82,11 +82,14 @@ const updateCDImage = () => {
 	const realCD = document.querySelector('.n-single .cdimg');
 
 	const update = () => {
-		const cdImage = imgDom.src;
+		const cdImage = imgDom.currentSrc || imgDom.src;
 		if (cdImage === lastCDImage) {
 			return;
 		}
 		lastCDImage = cdImage;
+		if (!isPlaceholderCoverUrl(cdImage) && imgDom.naturalWidth > 1) {
+			document.dispatchEvent(new CustomEvent('rnp-cover-change', { detail: { url: cdImage } }));
+		}
 		calcAccentColor(imgDom);
 	}
 
@@ -101,9 +104,6 @@ const updateCDImage = () => {
 
 
 let lastTitle = "";
-const titleSizeController = document.createElement('style');
-titleSizeController.innerHTML = '';
-document.head.appendChild(titleSizeController);
 const TITLE_MAX_FONT_SIZE = 52;
 const TITLE_MIN_FONT_SIZE = 22;
 const recalculateTitleSize = (forceRefresh = false) => {
@@ -155,11 +155,7 @@ const recalculateTitleSize = (forceRefresh = false) => {
 	}
 	const fontSize = Math.max(Math.min(l - 1, maxThreshold), minThreshold);
 	document.body.removeChild(testDiv);
-	titleSizeController.innerHTML = `
-		#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title h1 {
-			font-size: ${fontSize}px !important;
-		}
-	`;
+	(document.getElementById(RNP_VIEW_ID) ?? document.documentElement).style.setProperty('--rnp-title-font-size', `${fontSize}px`);
 	requestAnimationFrame(calcTitleScroll);
 }
 const verticalAlignMiddleController = document.createElement('style');

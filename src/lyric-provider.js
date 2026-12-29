@@ -4,6 +4,7 @@
 import { parseLyric } from './liblyric/index.ts';
 import { cyrb53, getSetting } from './utils.js';
 import { appendRegisterCall, fetchLyricsBySongId, getNCMStore, getPlayingSongId } from './ncm-compat.js';
+import { fetchAmllTtmlLyrics } from './amll-ttml.js';
 import './local-lyrics.js';
 
 const preProcessLyrics = (lyrics) => {
@@ -287,6 +288,28 @@ const refreshLyricsFromCurrentSong = async (songID = getPlayingSongId(), { force
 		}
 
 		emitProcessedLyrics(rawLyrics, resolvedSongId);
+
+		const shouldTryAmll = (
+			getSetting('enable-amll-ttml-db', true)
+			&& !getSetting('prefer-line-lyrics', false)
+			&& /^[1-9]\d*$/.test(resolvedSongId)
+			&& rawLyrics?.source?.name !== 'Local'
+			&& !rawLyrics?.yrc?.lyric?.trim()
+		);
+		if (shouldTryAmll) {
+			const ttmlPayload = await fetchAmllTtmlLyrics(resolvedSongId, { signal: abortController.signal });
+			if (ttmlPayload && !abortController.signal.aborted && getPlayingSongId() === resolvedSongId) {
+				const merged = {
+					...rawLyrics,
+					yrc: ttmlPayload.yrc,
+					lrc: rawLyrics?.lrc?.lyric?.trim() ? rawLyrics.lrc : ttmlPayload.lrc,
+					...(ttmlPayload.tlyric && !rawLyrics?.tlyric?.lyric?.trim() && !rawLyrics?.ytlrc?.lyric?.trim() ? { tlyric: ttmlPayload.tlyric } : {}),
+					...(ttmlPayload.romalrc && !rawLyrics?.romalrc?.lyric?.trim() && !rawLyrics?.yromalrc?.lyric?.trim() ? { romalrc: ttmlPayload.romalrc } : {}),
+					source: ttmlPayload.source,
+				};
+				emitProcessedLyrics(merged, resolvedSongId);
+			}
+		}
 	} catch (error) {
 		if (!abortController.signal.aborted) {
 			console.debug(`Failed to fetch lyrics for ${resolvedSongId}`, error);
@@ -315,6 +338,12 @@ const scheduleLyricsRefresh = (delay = 120, force = false) => {
 
 document.addEventListener?.('rnp-lyric-format-changed', () => {
 	if (lastRawLyrics && lastFetchedSongId === getPlayingSongId()) {
+		const amllEnabled = getSetting('enable-amll-ttml-db', true);
+		const isFromAmll = lastRawLyrics?.source?.name === 'AMLL TTML DB';
+		if ((amllEnabled && !lastRawLyrics?.yrc?.lyric?.trim()) || (!amllEnabled && isFromAmll)) {
+			refreshLyricsFromCurrentSong(lastFetchedSongId, { force: true });
+			return;
+		}
 		currentRawLyricFingerprint = null;
 		emitProcessedLyrics(lastRawLyrics, lastFetchedSongId);
 	}
