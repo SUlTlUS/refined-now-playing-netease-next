@@ -95,6 +95,7 @@ test('#20 #12 stale storage cannot undo volume events and dragging wins', () => 
 	let volume = 0.2, poll, notify, dragging = false;
 	const received = [];
 	const api = load('ncm-compat.js', {
+		document: { getElementById: () => null },
 		localStorage: { getItem: () => JSON.stringify({ volume }) },
 		window: {
 			addEventListener() {}, removeEventListener() {},
@@ -116,6 +117,43 @@ test('#20 #12 stale storage cannot undo volume events and dragging wins', () => 
 	notify(0.9);
 	assert.equal(poll, null);
 	assert.equal(received.length, 3);
+});
+
+test('volume reads and live-syncs from NCM 3.1.46 Redux playing.playingVolume', () => {
+	const playing = { playingVolume: 0.35 };
+	const listeners = new Set();
+	const store = {
+		getState: () => ({ playing }),
+		subscribe(fn) {
+			listeners.add(fn);
+			return () => listeners.delete(fn);
+		},
+	};
+	const root = { current: { memoizedProps: { store } } };
+	const doc = { getElementById: () => ({ _reactRootContainer: { _internalRoot: root } }) };
+	const received = [];
+	let dragging = false;
+	const api = load('ncm-compat.js', {
+		document: doc,
+		window: { addEventListener() {}, removeEventListener() {}, setInterval() { return 1; }, clearInterval() {} },
+		channel: { registerCall() {} },
+	});
+	assert.equal(api.getCurrentVolumeFromPlayer(), 0.35);
+	assert.equal(api.getInitialVolume(), 0.35);
+	const unsubscribe = api.subscribeVolume(value => received.push(value), () => dragging);
+	playing.playingVolume = 0.8;
+	listeners.forEach(fn => fn());
+	dragging = true;
+	playing.playingVolume = 0.1;
+	listeners.forEach(fn => fn());
+	dragging = false;
+	playing.playingVolume = 0;
+	listeners.forEach(fn => fn());
+	assert.deepEqual(received, [0.8, 0]);
+	unsubscribe();
+	playing.playingVolume = 0.5;
+	listeners.forEach(fn => fn());
+	assert.deepEqual(received, [0.8, 0]);
 });
 
 test('#19 quality updates from current playback, matching NCM 3.1.46 tiers', () => {

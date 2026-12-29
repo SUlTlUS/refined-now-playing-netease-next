@@ -3379,7 +3379,7 @@ plugin.onLoad(async (p) => {
 	};
 	const scheduleOpenRecalc = () => {
 		clearOpenRecalcTimers();
-		[0, 180, 480].forEach((delay) => {
+		[0, 500].forEach((delay) => {
 			openRecalcTimerIds.push(setTimeout(() => {
 				if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) return;
 				window.dispatchEvent(new Event('recalc-lyrics'));

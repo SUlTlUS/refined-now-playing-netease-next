@@ -3,6 +3,7 @@ import {
 	appendRegisterCall,
 	getCurrentAudioQuality,
 	getCurrentProgressFromDom,
+	getCurrentVolumeFromPlayer,
 	getInitialVolume,
 	subscribeVolume,
 	getNCMStore,
@@ -640,6 +641,10 @@ export function V3PlayerControls(props) {
 
 	useEffect(() => {
 		if (!pageOpen) return;
+		const currentVolume = getCurrentVolumeFromPlayer();
+		if (currentVolume !== null && !isVolumeDraggingRef.current) {
+			setVolume(currentVolume);
+		}
 		return subscribeVolume(setVolume, () => isVolumeDraggingRef.current);
 	}, [pageOpen]);
 

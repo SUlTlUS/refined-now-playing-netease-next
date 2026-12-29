@@ -252,7 +252,17 @@ const normalizeVolumeValue = (value) => {
 	return null;
 };
 
-const getCurrentVolumeFromPlayer = () => {
+const getCurrentVolumeFromStore = () => {
+	const playing = getNCMStore()?.getState()?.playing;
+	return normalizeVolumeValue(playing?.playingVolume);
+};
+
+export const getCurrentVolumeFromPlayer = () => {
+	const storeVolume = getCurrentVolumeFromStore();
+	if (storeVolume !== null) {
+		return storeVolume;
+	}
+
 	try {
 		const playerSettings = JSON.parse(localStorage.getItem('NM_SETTING_PLAYER') || '{}');
 		const volume = [
@@ -305,12 +315,22 @@ const getVolumeFromEventArgs = (...args) => {
 export const subscribeVolume = (setVolume, isDragging) => {
 	// Native setVolume may leave NM_SETTING_PLAYER unchanged until a later write.
 	let lastStoredVolume = getCurrentVolumeFromPlayer();
+	let lastStoreVolume = getCurrentVolumeFromStore();
 	const syncVolumeState = () => {
 		const currentVolume = getCurrentVolumeFromPlayer();
 		if (currentVolume === lastStoredVolume) return;
 		lastStoredVolume = currentVolume;
 		if (currentVolume !== null && !isDragging()) {
 			setVolume(currentVolume);
+		}
+	};
+	const syncStoreVolumeState = () => {
+		const currentStoreVolume = getCurrentVolumeFromStore();
+		if (currentStoreVolume === lastStoreVolume) return;
+		lastStoreVolume = currentStoreVolume;
+		lastStoredVolume = currentStoreVolume;
+		if (currentStoreVolume !== null && !isDragging()) {
+			setVolume(currentStoreVolume);
 		}
 	};
 	const onVolumeChange = (...args) => {
@@ -320,11 +340,13 @@ export const subscribeVolume = (setVolume, isDragging) => {
 		}
 	};
 
+	const unsubscribeStore = getNCMStore()?.subscribe?.(syncStoreVolumeState);
 	appendRegisterCall('Volume', 'audioplayer', onVolumeChange);
 	window.addEventListener('storage', syncVolumeState);
 	const volumeSyncTimer = window.setInterval(syncVolumeState, 700);
 
 	return () => {
+		unsubscribeStore?.();
 		removeRegisterCall('Volume', 'audioplayer', onVolumeChange);
 		window.removeEventListener('storage', syncVolumeState);
 		window.clearInterval(volumeSyncTimer);
