@@ -12,6 +12,38 @@ const { useState, useEffect, useRef, useCallback } = React;
 const TWO_PI = 6.283185;
 const COVER_TRANSITION_MS = 800;
 const FRAME_INTERVAL_MS = 24;
+const MAX_GLOW_WIDTH = 640;
+const MAX_GLOW_HEIGHT = 360;
+const MAX_FRAME_DELTA_MS = 100;
+const MAX_ALBUM_PALETTE_CACHE = 32;
+const albumPaletteCache = new Map();
+
+const getCachedAlbumPalette = (url) => {
+	if (!url || !albumPaletteCache.has(url)) {
+		return null;
+	}
+	const entry = albumPaletteCache.get(url);
+	albumPaletteCache.delete(url);
+	albumPaletteCache.set(url, entry);
+	return entry;
+};
+
+const setCachedAlbumPalette = (url, palette) => {
+	if (!url || !palette) {
+		return;
+	}
+	if (albumPaletteCache.has(url)) {
+		albumPaletteCache.delete(url);
+	}
+	albumPaletteCache.set(url, palette);
+	while (albumPaletteCache.size > MAX_ALBUM_PALETTE_CACHE) {
+		const oldestKey = albumPaletteCache.keys().next().value;
+		if (!oldestKey) {
+			break;
+		}
+		albumPaletteCache.delete(oldestKey);
+	}
+};
 
 const rgbDistanceSq = (a, b) => {
 	const dr = ((a >>> 16) & 255) - ((b >>> 16) & 255);
@@ -339,7 +371,9 @@ export function GlowBackground(props) {
 	const paletteRef = useRef(null);
 	const transitionRef = useRef(createCoverTransition());
 	const seedRef = useRef(randomSeed());
-	const startTimeRef = useRef(0);
+	const sizeRef = useRef({ width: 1, height: 1 });
+	const elapsedMsRef = useRef(0);
+	const lastTickMsRef = useRef(0);
 	const lastFrameRef = useRef(0);
 	const rafRef = useRef(0);
 	const playStateRef = useRef(isPlayerPlaying());
@@ -350,27 +384,48 @@ export function GlowBackground(props) {
 
 	optionsRef.current = { followCover, pageOpen };
 
-	const renderFrame = useCallback((nowMs) => {
+	const updateCanvasSize = useCallback(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) {
+			return;
+		}
+		const cssW = Math.max(1, canvas.clientWidth || window.innerWidth || 1);
+		const cssH = Math.max(1, canvas.clientHeight || window.innerHeight || 1);
+		const scale = Math.min(0.5, MAX_GLOW_WIDTH / cssW, MAX_GLOW_HEIGHT / cssH);
+		const width = Math.max(1, Math.round(cssW * scale));
+		const height = Math.max(1, Math.round(cssH * scale));
+		sizeRef.current.width = width;
+		sizeRef.current.height = height;
+		if (canvas.width !== width || canvas.height !== height) {
+			canvas.width = width;
+			canvas.height = height;
+		}
+	}, []);
+
+	const renderFrame = useCallback((nowMs, advance = false) => {
 		const state = glStateRef.current;
 		const canvas = canvasRef.current;
 		if (!state || !canvas || state.lost) {
 			return;
 		}
 		const { gl, program, uniforms } = state;
-		const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-		const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-		const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-		if (canvas.width !== width || canvas.height !== height) {
-			canvas.width = width;
-			canvas.height = height;
+		const { width, height } = sizeRef.current;
+		const opts = optionsRef.current;
+		const animate = opts.pageOpen && playStateRef.current && !isReducedMotionPreferred();
+
+		if (advance && animate) {
+			const dt = lastTickMsRef.current
+				? Math.min(MAX_FRAME_DELTA_MS, Math.max(0, nowMs - lastTickMsRef.current))
+				: 0;
+			elapsedMsRef.current += dt;
+			lastTickMsRef.current = nowMs;
+		} else {
+			lastTickMsRef.current = 0;
 		}
 
-		const opts = optionsRef.current;
-		const elapsed = Math.max(0, nowMs - startTimeRef.current);
-		const glowElapsed = elapsed * 0.8;
+		const glowElapsed = elapsedMsRef.current * 0.8;
 		const gs = seedRef.current;
 		const glowTime = ((glowElapsed % 6000) / 1000 + gs.startColor) % 6;
-		const animate = opts.pageOpen && playStateRef.current && !isReducedMotionPreferred();
 
 		gl.viewport(0, 0, width, height);
 		gl.clearColor(0, 0, 0, 0);
@@ -402,6 +457,7 @@ export function GlowBackground(props) {
 			cancelAnimationFrame(rafRef.current);
 			rafRef.current = 0;
 		}
+		lastTickMsRef.current = 0;
 	}, []);
 
 	const syncLoop = useCallback(() => {
@@ -412,10 +468,14 @@ export function GlowBackground(props) {
 		if (!optionsRef.current.pageOpen) {
 			return;
 		}
-		renderFrame(performance.now());
+		updateCanvasSize();
+		const startNow = performance.now();
+		renderFrame(startNow, false);
 		if (!playStateRef.current || isReducedMotionPreferred()) {
 			return;
 		}
+		lastTickMsRef.current = startNow;
+		lastFrameRef.current = startNow;
 		const tick = (now) => {
 			rafRef.current = 0;
 			if (!optionsRef.current.pageOpen || !playStateRef.current || !glStateRef.current || glStateRef.current.lost) {
@@ -423,13 +483,12 @@ export function GlowBackground(props) {
 			}
 			if (now - lastFrameRef.current >= FRAME_INTERVAL_MS) {
 				lastFrameRef.current = now;
-				renderFrame(now);
+				renderFrame(now, true);
 			}
 			rafRef.current = requestAnimationFrame(tick);
 		};
-		lastFrameRef.current = performance.now();
 		rafRef.current = requestAnimationFrame(tick);
-	}, [renderFrame, stopLoop]);
+	}, [renderFrame, stopLoop, updateCanvasSize]);
 
 	// Initialize WebGL1 once and handle context loss / restore.
 	useEffect(() => {
@@ -437,7 +496,8 @@ export function GlowBackground(props) {
 		if (!canvas) {
 			return undefined;
 		}
-		startTimeRef.current = performance.now();
+		elapsedMsRef.current = 0;
+		lastTickMsRef.current = 0;
 
 		const initGl = () => {
 			const gl = canvas.getContext('webgl', {
@@ -531,10 +591,17 @@ export function GlowBackground(props) {
 			syncLoop();
 		};
 		const onResize = () => {
+			updateCanvasSize();
 			if (optionsRef.current.pageOpen) {
-				renderFrame(performance.now());
+				renderFrame(performance.now(), false);
 			}
 		};
+
+		let resizeObserver = null;
+		if (typeof ResizeObserver === 'function') {
+			resizeObserver = new ResizeObserver(onResize);
+			resizeObserver.observe(canvas);
+		}
 
 		canvas.addEventListener('webglcontextlost', onContextLost, false);
 		canvas.addEventListener('webglcontextrestored', onContextRestored, false);
@@ -542,6 +609,10 @@ export function GlowBackground(props) {
 
 		return () => {
 			stopLoop();
+			if (resizeObserver) {
+				resizeObserver.disconnect();
+				resizeObserver = null;
+			}
 			canvas.removeEventListener('webglcontextlost', onContextLost, false);
 			canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
 			window.removeEventListener('resize', onResize);
@@ -554,7 +625,7 @@ export function GlowBackground(props) {
 			}
 			transitionRef.current.reset();
 		};
-	}, [renderFrame, stopLoop, syncLoop]);
+	}, [renderFrame, stopLoop, syncLoop, updateCanvasSize]);
 
 	// Watch light/dark theme body classes so light mode boosts glow saturation & contrast immediately.
 	useEffect(() => {
@@ -612,9 +683,15 @@ export function GlowBackground(props) {
 				paletteRef.current = null;
 				transitionRef.current.reset();
 				if (pageOpen) {
-					renderFrame(performance.now());
+					renderFrame(performance.now(), false);
 				}
 			}
+			return undefined;
+		}
+		const cached = getCachedAlbumPalette(url);
+		if (cached) {
+			paletteRef.current = cached;
+			renderFrame(performance.now(), false);
 			return undefined;
 		}
 		let cancelled = false;
@@ -641,9 +718,10 @@ export function GlowBackground(props) {
 				const data = ctx.getImageData(0, 0, 48, 48).data;
 				const sampled = sampleAlbumPalette(data);
 				if (sampled) {
+					setCachedAlbumPalette(url, sampled);
 					paletteRef.current = sampled;
 					if (optionsRef.current.pageOpen) {
-						renderFrame(performance.now());
+						renderFrame(performance.now(), false);
 					}
 				}
 			} catch (_) {

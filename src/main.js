@@ -76,6 +76,8 @@ let coverLoadingTimer = 0;
 let coverFlipAngle = 0;
 let suppressNextCoverFlip = false;
 let adjacentCoverPreloadTimer = 0;
+let idleTitlePrewarmHandle = 0;
+let idleTitlePrewarmUsesRic = false;
 const preloadedCoverImages = new Map();
 const MAX_PRELOADED_COVERS = 24;
 const faceLoadCleanups = new WeakMap();
@@ -96,10 +98,46 @@ const clearCoverLoadingState = (realCD) => {
 	}
 };
 
+const clearIdleTitlePrewarm = () => {
+	if (!idleTitlePrewarmHandle) {
+		return;
+	}
+	if (idleTitlePrewarmUsesRic && typeof window.cancelIdleCallback === 'function') {
+		window.cancelIdleCallback(idleTitlePrewarmHandle);
+	} else {
+		clearTimeout(idleTitlePrewarmHandle);
+	}
+	idleTitlePrewarmHandle = 0;
+	idleTitlePrewarmUsesRic = false;
+};
+
 const clearAdjacentCoverPreloadTimer = () => {
 	if (adjacentCoverPreloadTimer) {
 		clearTimeout(adjacentCoverPreloadTimer);
 		adjacentCoverPreloadTimer = 0;
+	}
+	clearIdleTitlePrewarm();
+};
+
+const scheduleIdleTitlePrewarm = (titles) => {
+	if (!Array.isArray(titles) || titles.length === 0) {
+		return;
+	}
+	const run = () => {
+		idleTitlePrewarmHandle = 0;
+		idleTitlePrewarmUsesRic = false;
+		if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+			return;
+		}
+		prewarmAdjacentTitleLayouts(titles);
+	};
+	clearIdleTitlePrewarm();
+	if (typeof window.requestIdleCallback === 'function') {
+		idleTitlePrewarmUsesRic = true;
+		idleTitlePrewarmHandle = window.requestIdleCallback(run, { timeout: 600 });
+	} else {
+		idleTitlePrewarmUsesRic = false;
+		idleTitlePrewarmHandle = window.setTimeout(run, 0);
 	}
 };
 
@@ -115,6 +153,7 @@ const preloadCoverUrl = (url) => {
 		return;
 	}
 	const img = new Image();
+	img.crossOrigin = 'Anonymous';
 	img.decoding = 'async';
 	img.onload = () => {
 		if (typeof img.decode === 'function') {
@@ -154,7 +193,7 @@ const scheduleAdjacentCoverPreload = () => {
 				}
 				const detailName = normalizeText(songDetail?.name);
 				if (detailName) {
-					prewarmAdjacentTitleLayouts([detailName]);
+					scheduleIdleTitlePrewarm([detailName]);
 				}
 				const detailCover = normalizeText(songDetail?.al?.picUrl ?? songDetail?.album?.picUrl);
 				if (detailCover) {
@@ -162,7 +201,7 @@ const scheduleAdjacentCoverPreload = () => {
 				}
 			},
 		});
-		prewarmAdjacentTitleLayouts(adjacentTitles.length > 0 ? adjacentTitles : getAdjacentPlayingTitles(2));
+		scheduleIdleTitlePrewarm(adjacentTitles.length > 0 ? adjacentTitles : getAdjacentPlayingTitles(2));
 		const urls = getAdjacentPlayingCoverUrls(2);
 		for (const url of urls) {
 			preloadCoverUrl(url);
@@ -448,6 +487,60 @@ const setCachedTitleLayout = (key, entry) => {
 	}
 };
 
+let titleMeasureCtx = null;
+let titleWrapMeasureDiv = null;
+
+const getTitleMeasureCtx = () => {
+	if (titleMeasureCtx) {
+		return titleMeasureCtx;
+	}
+	if (typeof document === 'undefined') {
+		return null;
+	}
+	const canvas = document.createElement('canvas');
+	titleMeasureCtx = canvas.getContext('2d');
+	return titleMeasureCtx;
+};
+
+const getTitleWrapMeasureDiv = () => {
+	if (titleWrapMeasureDiv?.isConnected) {
+		return titleWrapMeasureDiv;
+	}
+	const div = document.createElement('div');
+	div.setAttribute('aria-hidden', 'true');
+	div.style.position = 'fixed';
+	div.style.top = '-99999px';
+	div.style.left = '-99999px';
+	div.style.visibility = 'hidden';
+	div.style.pointerEvents = 'none';
+	div.style.height = 'auto';
+	div.style.fontWeight = '700';
+	div.style.lineHeight = '1.28';
+	div.style.whiteSpace = 'normal';
+	div.style.wordBreak = 'break-word';
+	div.style.overflowWrap = 'anywhere';
+	document.body.appendChild(div);
+	titleWrapMeasureDiv = div;
+	return div;
+};
+
+const measureSingleLineTitleWidth = (text, fontSize, fontFamily) => {
+	const ctx = getTitleMeasureCtx();
+	if (ctx) {
+		ctx.font = `700 ${fontSize}px ${fontFamily}`;
+		return ctx.measureText(text).width;
+	}
+	const probe = getTitleWrapMeasureDiv();
+	probe.style.width = 'auto';
+	probe.style.whiteSpace = 'nowrap';
+	probe.style.fontFamily = fontFamily;
+	probe.style.fontSize = `${fontSize}px`;
+	probe.textContent = text;
+	const w = probe.getBoundingClientRect().width;
+	probe.style.whiteSpace = 'normal';
+	return w;
+};
+
 const computeTitleLayout = (text, targetWidth, maxThreshold, referenceEl) => {
 	const resolvedText = String(text ?? '').replace(/\u00a0/g, ' ').trim();
 	if (!resolvedText || !targetWidth || targetWidth <= 0) {
@@ -461,24 +554,11 @@ const computeTitleLayout = (text, targetWidth, maxThreshold, referenceEl) => {
 		return cached;
 	}
 
-	const testDiv = document.createElement('div');
-	testDiv.style.position = 'absolute';
-	testDiv.style.top = '-9999px';
-	testDiv.style.left = '-9999px';
-	testDiv.style.width = 'auto';
-	testDiv.style.height = 'auto';
-	testDiv.style.whiteSpace = 'nowrap';
-	testDiv.style.fontWeight = '700';
-	testDiv.style.fontFamily = fontFamily;
-	testDiv.textContent = resolvedText;
-	document.body.appendChild(testDiv);
-
 	let l = TITLE_MIN_FONT_SIZE;
 	let r = Math.ceil(maxThreshold) + 1;
 	while (l < r) {
 		const mid = Math.floor((l + r) / 2);
-		testDiv.style.fontSize = `${mid}px`;
-		const width = testDiv.clientWidth;
+		const width = measureSingleLineTitleWidth(resolvedText, mid, fontFamily);
 		if (width <= targetWidth) {
 			l = mid + 1;
 		} else {
@@ -486,18 +566,17 @@ const computeTitleLayout = (text, targetWidth, maxThreshold, referenceEl) => {
 		}
 	}
 	const fontSize = Math.max(Math.min(l - 1, maxThreshold), TITLE_MIN_FONT_SIZE);
-	testDiv.style.fontSize = `${fontSize}px`;
-	const innerWidth = testDiv.getBoundingClientRect().width;
+	const innerWidth = measureSingleLineTitleWidth(resolvedText, fontSize, fontFamily);
 	let shouldWrapTwoLines = false;
 	let shouldScroll = false;
 
 	if ((innerWidth - targetWidth) > 1) {
-		testDiv.style.width = `${targetWidth}px`;
-		testDiv.style.lineHeight = '1.28';
-		testDiv.style.whiteSpace = 'normal';
-		testDiv.style.wordBreak = 'break-word';
-		testDiv.style.overflowWrap = 'anywhere';
-		const wrappedHeight = testDiv.getBoundingClientRect().height;
+		const probe = getTitleWrapMeasureDiv();
+		probe.style.width = `${targetWidth}px`;
+		probe.style.fontFamily = fontFamily;
+		probe.style.fontSize = `${fontSize}px`;
+		probe.textContent = resolvedText;
+		const wrappedHeight = probe.getBoundingClientRect().height;
 		const lineHeight = fontSize * 1.28;
 		if (wrappedHeight <= lineHeight * 2.25) {
 			shouldWrapTwoLines = true;
@@ -506,7 +585,6 @@ const computeTitleLayout = (text, targetWidth, maxThreshold, referenceEl) => {
 		}
 	}
 
-	document.body.removeChild(testDiv);
 	const entry = {
 		fontSize,
 		innerWidth,
@@ -631,63 +709,6 @@ const ensureTitleScrollStructure = (titleContainer) => {
 		titleDuplicate,
 	};
 };
-const measureTitleTextWidth = (referenceElement, text) => {
-	const resolvedText = String(text ?? '').replace(/\u00a0/g, ' ').trim();
-	if (!referenceElement || !resolvedText) {
-		return 0;
-	}
-
-	const computedStyle = window.getComputedStyle(referenceElement);
-	const measureSpan = document.createElement('span');
-	measureSpan.textContent = resolvedText;
-	measureSpan.style.position = 'absolute';
-	measureSpan.style.left = '-99999px';
-	measureSpan.style.top = '-99999px';
-	measureSpan.style.visibility = 'hidden';
-	measureSpan.style.pointerEvents = 'none';
-	measureSpan.style.whiteSpace = 'nowrap';
-	measureSpan.style.font = computedStyle.font;
-	measureSpan.style.fontSize = computedStyle.fontSize;
-	measureSpan.style.fontWeight = computedStyle.fontWeight;
-	measureSpan.style.fontFamily = computedStyle.fontFamily;
-	measureSpan.style.letterSpacing = computedStyle.letterSpacing;
-	measureSpan.style.textTransform = computedStyle.textTransform;
-	measureSpan.style.textIndent = computedStyle.textIndent;
-	document.body.appendChild(measureSpan);
-	const measuredWidth = measureSpan.getBoundingClientRect().width;
-	document.body.removeChild(measureSpan);
-	return measuredWidth;
-};
-const measureWrappedTitleHeight = (referenceElement, text, maxWidth) => {
-	const resolvedText = String(text ?? '').replace(/\u00a0/g, ' ').trim();
-	if (!referenceElement || !resolvedText || !maxWidth || maxWidth <= 0) {
-		return 0;
-	}
-
-	const computedStyle = window.getComputedStyle(referenceElement);
-	const measureDiv = document.createElement('div');
-	measureDiv.textContent = resolvedText;
-	measureDiv.style.position = 'absolute';
-	measureDiv.style.left = '-99999px';
-	measureDiv.style.top = '-99999px';
-	measureDiv.style.visibility = 'hidden';
-	measureDiv.style.pointerEvents = 'none';
-	measureDiv.style.width = `${maxWidth}px`;
-	measureDiv.style.font = computedStyle.font;
-	measureDiv.style.fontSize = computedStyle.fontSize;
-	measureDiv.style.fontWeight = computedStyle.fontWeight;
-	measureDiv.style.fontFamily = computedStyle.fontFamily;
-	measureDiv.style.letterSpacing = computedStyle.letterSpacing;
-	measureDiv.style.textTransform = computedStyle.textTransform;
-	measureDiv.style.lineHeight = '1.28';
-	measureDiv.style.whiteSpace = 'normal';
-	measureDiv.style.wordBreak = 'break-word';
-	measureDiv.style.overflowWrap = 'anywhere';
-	document.body.appendChild(measureDiv);
-	const measuredHeight = measureDiv.getBoundingClientRect().height;
-	document.body.removeChild(measureDiv);
-	return measuredHeight;
-};
 const calcTitleScroll = (cachedLayout = null) => {
 	const titleContainer = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title .name`)
 		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title .name');
@@ -696,7 +717,7 @@ const calcTitleScroll = (cachedLayout = null) => {
 	}
 	const { titleTrack, titleInner, titleDuplicate } = ensureTitleScrollStructure(titleContainer);
 	const containerWidth = titleContainer.clientWidth;
-	const titleText = titleInner.textContent ?? '';
+	const titleText = String(titleInner.textContent ?? '').replace(/\u00a0/g, ' ').trim();
 	const gap = Math.max(12, Math.min(Math.round(containerWidth * 0.045), 20));
 	let innerWidth;
 	let shouldWrapTwoLines = false;
@@ -707,12 +728,19 @@ const calcTitleScroll = (cachedLayout = null) => {
 		shouldWrapTwoLines = Boolean(cachedLayout.shouldWrapTwoLines);
 		shouldScroll = Boolean(cachedLayout.shouldScroll);
 	} else {
-		innerWidth = measureTitleTextWidth(titleInner, titleText);
+		const computed = window.getComputedStyle(titleInner);
+		const fontSize = parseFloat(computed.fontSize) || 28;
+		const fontFamily = computed.fontFamily || 'sans-serif';
+		innerWidth = titleText ? measureSingleLineTitleWidth(titleText, fontSize, fontFamily) : 0;
 		const overflowsOneLine = containerWidth > 0 && (innerWidth - containerWidth) > 1;
 		if (overflowsOneLine) {
-			const computed = window.getComputedStyle(titleInner);
-			const lineHeight = parseFloat(computed.lineHeight) || (parseFloat(computed.fontSize) * 1.28) || 28;
-			const wrappedHeight = measureWrappedTitleHeight(titleInner, titleText, containerWidth);
+			const lineHeight = parseFloat(computed.lineHeight) || (fontSize * 1.28);
+			const probe = getTitleWrapMeasureDiv();
+			probe.style.width = `${containerWidth}px`;
+			probe.style.fontFamily = fontFamily;
+			probe.style.fontSize = `${fontSize}px`;
+			probe.textContent = titleText;
+			const wrappedHeight = probe.getBoundingClientRect().height;
 			if (wrappedHeight <= lineHeight * 2.25) {
 				shouldWrapTwoLines = true;
 			} else {
@@ -1433,10 +1461,10 @@ const createV3LyricPage = () => {
 										<div class="cd">
 											<div class="cdin">
 												<div class="cdimg">
-													<img class="j-flag" src="${EMPTY_IMAGE_URL}" alt="">
+													<img class="j-flag" crossorigin="anonymous" src="${EMPTY_IMAGE_URL}" alt="">
 												</div>
 												<div class="cdimg-flip-back" aria-hidden="true">
-													<img src="${EMPTY_IMAGE_URL}" alt="">
+													<img crossorigin="anonymous" src="${EMPTY_IMAGE_URL}" alt="">
 												</div>
 											</div>
 										</div>
@@ -1830,7 +1858,6 @@ plugin.onLoad(async (p) => {
 				window.dispatchEvent(new Event('recalc-lyrics'));
 				window.dispatchEvent(new Event('recalc-title'));
 				recalculateTitleSize(true);
-				calcTitleScroll();
 			}, delay));
 		});
 	};

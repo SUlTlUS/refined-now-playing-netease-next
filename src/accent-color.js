@@ -22,10 +22,72 @@ const useGreyAccentColor = () => {
 };
 
 const ACCENT_COLOR_SAMPLE_SIZE = 32;
+const MAX_ACCENT_THEME_CACHE = 32;
 const accentColorCanvas = document.createElement('canvas');
 accentColorCanvas.width = ACCENT_COLOR_SAMPLE_SIZE;
 accentColorCanvas.height = ACCENT_COLOR_SAMPLE_SIZE;
+const accentThemeCache = new Map();
 let lastDom = null;
+let lastThemeEntry = null;
+
+const getCachedAccentTheme = (key) => {
+	if (!key || !accentThemeCache.has(key)) {
+		return null;
+	}
+	const entry = accentThemeCache.get(key);
+	accentThemeCache.delete(key);
+	accentThemeCache.set(key, entry);
+	return entry;
+};
+
+const setCachedAccentTheme = (key, entry) => {
+	if (!key || !entry) {
+		return;
+	}
+	if (accentThemeCache.has(key)) {
+		accentThemeCache.delete(key);
+	}
+	accentThemeCache.set(key, entry);
+	while (accentThemeCache.size > MAX_ACCENT_THEME_CACHE) {
+		const oldestKey = accentThemeCache.keys().next().value;
+		if (!oldestKey) {
+			break;
+		}
+		accentThemeCache.delete(oldestKey);
+	}
+};
+
+const applyAccentTheme = (entry) => {
+	if (!entry) {
+		return;
+	}
+	updateSongColorScheme(entry.isLight);
+	if (entry.isGrey || !entry.theme) {
+		useGreyAccentColor();
+		return;
+	}
+
+	const { theme } = entry;
+	const variant = window.accentColorVariant ?? 'primary';
+
+	updateAccentColor('rnp-accent-color-dark', theme.schemes.dark[variant]);
+	updateAccentColor('rnp-accent-color-on-primary-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 20)).toInt());
+	updateAccentColor('rnp-accent-color-shade-1-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 80)).toInt());
+	updateAccentColor('rnp-accent-color-shade-2-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 90)).toInt());
+	updateAccentColor('rnp-accent-color-bg-dark', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 20)).toInt());
+
+	const palette = theme.palettes[variant];
+	const lightChroma = variant === 'tertiary' ? Math.max(palette.chroma, 36) : palette.chroma;
+	const lightAccent = variant === 'tertiary'
+		? Hct.from(palette.hue, lightChroma, 40).toInt()
+		: theme.schemes.light[variant];
+
+	updateAccentColor('rnp-accent-color-light', lightAccent);
+	updateAccentColor('rnp-accent-color-on-primary-light', (Hct.from(palette.hue, lightChroma, 100)).toInt());
+	updateAccentColor('rnp-accent-color-shade-1-light', (Hct.from(palette.hue, lightChroma, 40)).toInt());
+	updateAccentColor('rnp-accent-color-shade-2-light', (Hct.from(palette.hue, lightChroma, 30)).toInt());
+	updateAccentColor('rnp-accent-color-bg-light', (Hct.from(palette.hue, Math.min(palette.chroma, 24), 90)).toInt());
+};
 
 export const isLightCoverPixels = (imageData, threshold = 0.56) => {
 	if (!imageData || !imageData.length) {
@@ -114,45 +176,41 @@ export const calcAccentColor = (dom) => {
 	}
 	lastDom = dom;
 
+	const cacheKey = String(dom.currentSrc || dom.src || '').trim();
+	const cached = getCachedAccentTheme(cacheKey);
+	if (cached) {
+		lastThemeEntry = cached;
+		applyAccentTheme(cached);
+		return;
+	}
+
 	const sample = sampleQuantizedImage(dom);
 	if (!sample?.sorted?.length) {
 		return;
 	}
 	const sortedQuantizedColors = sample.sorted;
-	updateSongColorScheme(isLightCoverPixels(sample.imageData));
+	const isLight = isLightCoverPixels(sample.imageData);
 
 	const mostFrequentColors = sortedQuantizedColors.slice(0, 5).map((x) => argb2Rgb(x[0]));
+	let entry;
 	if (mostFrequentColors.every((x) => Math.max(...x) - Math.min(...x) < 5)) {
-		useGreyAccentColor();
-		return;
+		entry = { isLight, isGrey: true, theme: null };
+	} else {
+		const ranked = Score.score(new Map(sortedQuantizedColors.slice(0, 50)));
+		const top = ranked[0];
+		entry = { isLight, isGrey: false, theme: themeFromSourceColor(top) };
 	}
 
-	const ranked = Score.score(new Map(sortedQuantizedColors.slice(0, 50)));
-	const top = ranked[0];
-	const theme = themeFromSourceColor(top);
-
-	const variant = window.accentColorVariant ?? 'primary';
-
-	updateAccentColor('rnp-accent-color-dark', theme.schemes.dark[variant]);
-	updateAccentColor('rnp-accent-color-on-primary-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 20)).toInt());
-	updateAccentColor('rnp-accent-color-shade-1-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 80)).toInt());
-	updateAccentColor('rnp-accent-color-shade-2-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 90)).toInt());
-	updateAccentColor('rnp-accent-color-bg-dark', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 20)).toInt());
-
-	const palette = theme.palettes[variant];
-	const lightChroma = variant === 'tertiary' ? Math.max(palette.chroma, 36) : palette.chroma;
-	const lightAccent = variant === 'tertiary'
-		? Hct.from(palette.hue, lightChroma, 40).toInt()
-		: theme.schemes.light[variant];
-
-	updateAccentColor('rnp-accent-color-light', lightAccent);
-	updateAccentColor('rnp-accent-color-on-primary-light', (Hct.from(palette.hue, lightChroma, 100)).toInt());
-	updateAccentColor('rnp-accent-color-shade-1-light', (Hct.from(palette.hue, lightChroma, 40)).toInt());
-	updateAccentColor('rnp-accent-color-shade-2-light', (Hct.from(palette.hue, lightChroma, 30)).toInt());
-	updateAccentColor('rnp-accent-color-bg-light', (Hct.from(palette.hue, Math.min(palette.chroma, 24), 90)).toInt());
+	setCachedAccentTheme(cacheKey, entry);
+	lastThemeEntry = entry;
+	applyAccentTheme(entry);
 };
 
 export const recalcAccentColor = () => {
+	if (lastThemeEntry) {
+		applyAccentTheme(lastThemeEntry);
+		return;
+	}
 	if (lastDom) {
 		calcAccentColor(lastDom);
 	}
