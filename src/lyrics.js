@@ -287,21 +287,40 @@ export function Lyrics(props) {
 	}
 	
 	const onResize = () => {
-		shouldTransit.current = false;
 		const container = containerRef.current;
+		if (
+			!container
+			|| document.hidden
+			|| !document.body.classList.contains('rnp-lyric-page-open')
+			|| !container.clientWidth
+			|| !container.clientHeight
+		) {
+			return;
+		}
+		shouldTransit.current = false;
 		setContainerHeight(container.clientHeight);
 		setContainerWidth(container.clientWidth);
 		//console.log('resize', container.clientWidth, container.clientHeight);
 	};
 
 	useEffect(() => {
-		const resizeObserver = new ResizeObserver(() => {
-			onResize();
-		});
+		let resizeRafId = 0;
+		const scheduleResize = () => {
+			if (resizeRafId) return;
+			resizeRafId = requestAnimationFrame(() => {
+				resizeRafId = 0;
+				onResize();
+			});
+		};
+		const resizeObserver = new ResizeObserver(scheduleResize);
 		resizeObserver.observe(containerRef.current);
 		//window.addEventListener("resize", onResize);
 		return () => {
 			//window.removeEventListener("resize", onResize);
+			if (resizeRafId) {
+				cancelAnimationFrame(resizeRafId);
+				resizeRafId = 0;
+			}
 			resizeObserver.disconnect();
 		}
 	}, []);

@@ -1,23 +1,62 @@
 import './styles.scss';
 import './exclusive-modes.scss';
 import './experimental.scss';
-import settingsMenuHTML from './settings-menu.html';
 import manifest from './manifest.json';
-import './settings-menu.scss';
-import { argb2Rgb, rgb2Argb } from './color-utils.js';
-import { getSetting, setSetting, copyTextToClipboard } from './utils.js';
+import { getSetting, copyTextToClipboard } from './utils.js';
+import { calcAccentColor } from './accent-color.js';
+import {
+	EMPTY_IMAGE_URL,
+	getCurrentPlayingInfo,
+	normalizeText,
+	requestPlayingSongDetail,
+} from './song-info.js';
 import { Background } from './background.js';
 import { CoverShadow } from './cover-shadow.js';
 import { Lyrics } from './lyrics.js';
-import { themeFromSourceColor, QuantizerCelebi, Hct, Score } from "@importantimport/material-color-utilities";
-import { compatibilityWizard, hijackFailureNoticeCheck } from './compatibility-check.js';
+import { compatibilityWizard } from './compatibility-check.js';
 import { whatsNew } from './whats-new.js';
 import { showContextMenu } from './context-menu.js';
 import { MiniSongInfo } from './mini-song-info.js';
-import { FontSettings } from './font-settings.js';
-import { appendRegisterCall, fetchSongDetailBySongId, getArtistHref, getNCMStore, getPlayingSong, getPlayingSongId, isWindowMaximized, maximizeWindow, minimizeWindow, navigateToArtist } from './ncm-compat.js';
+import {
+	appendRegisterCall,
+	getArtistHref,
+	getNCMStore,
+	getPlayingSongId,
+	navigateToArtist,
+} from './ncm-compat.js';
 import { createRoot } from 'react-dom/client';
 import { V3PlayerControls } from './v3-player-controls.js';
+import { captureRnpLayoutSnapshot, playRnpLayoutSnapshot } from './layout-transition.js';
+import {
+	NATIVE_BOTTOM_BAR_CONTROL_SELECTOR,
+	NATIVE_BOTTOM_BAR_SELECTOR,
+	NATIVE_LYRIC_PAGE_BUTTON_SELECTOR,
+	appendLineLink,
+	appendLineSeparator,
+	bindNativeMenuCloseInterceptor,
+	clearElementChildren,
+	configureNativeBridge,
+	findNativeBottomBarMetaTextArea,
+	getEventTargetElement,
+	getNavigableAncestor,
+	getVisibleNativeBottomBar,
+	isEventPointInsideElement,
+	isNativeBottomBarMetaTextTarget,
+	openAlbumFromNativeUI,
+	openArtistByName,
+	openMoreFromNativeUI,
+} from './native-bridge.js';
+import {
+	addFullScreenClock,
+	bindWindowKeyboardShortcuts,
+	configureWindowControls,
+	dragRnpWindow,
+	isRnpFullScreen,
+	syncRnpWindowControlState,
+	toggleFullScreen,
+	triggerNativeWindowAction,
+} from './window-controls.js';
+import { createSettingsMenuController } from './settings-menu.js';
 
 const PLUGIN_VERSION = String(
 	manifest?.version
@@ -25,104 +64,6 @@ const PLUGIN_VERSION = String(
 	?? loadedPlugins?.[manifest?.name]?.manifest?.version
 	?? ''
 );
-
-const updateAccentColor = (name, argb) => {
-	const [r, g, b] = [...argb2Rgb(argb)];
-	document.body.style.setProperty(`--${name}`, `rgb(${r}, ${g}, ${b})`);
-	document.body.style.setProperty(`--${name}-rgb`, `${r}, ${g}, ${b}`);
-}
-
-const useGreyAccentColor = () => {
-	updateAccentColor('rnp-accent-color-dark', rgb2Argb(150, 150, 150));
-	updateAccentColor('rnp-accent-color-on-primary-dark', rgb2Argb(10, 10, 10));
-	updateAccentColor('rnp-accent-color-shade-1-dark', rgb2Argb(210, 210, 210));
-	updateAccentColor('rnp-accent-color-shade-2-dark', rgb2Argb(255, 255, 255));
-	updateAccentColor('rnp-accent-color-bg-dark', rgb2Argb(50, 50, 50));
-
-	
-	updateAccentColor('rnp-accent-color-light', rgb2Argb(120, 120, 120));
-	updateAccentColor('rnp-accent-color-on-primary-light', rgb2Argb(250, 250, 250));
-	updateAccentColor('rnp-accent-color-shade-1-light', rgb2Argb(40, 40, 40));
-	updateAccentColor('rnp-accent-color-shade-2-light', rgb2Argb(20, 20, 20));
-	updateAccentColor('rnp-accent-color-bg-light', rgb2Argb(190, 190, 190));
-}
-
-const ACCENT_COLOR_SAMPLE_SIZE = 32;
-const accentColorCanvas = document.createElement('canvas');
-accentColorCanvas.width = ACCENT_COLOR_SAMPLE_SIZE;
-accentColorCanvas.height = ACCENT_COLOR_SAMPLE_SIZE;
-let lastDom = null;
-const calcAccentColor = (dom) => {
-	if (!dom?.complete || !dom.naturalWidth || !dom.naturalHeight) {
-		return;
-	}
-	lastDom = dom;
-
-	const ctx = accentColorCanvas.getContext('2d', { willReadFrequently: true });
-	if (!ctx) {
-		return;
-	}
-	let imageData;
-	try {
-		ctx.clearRect(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE);
-		ctx.drawImage(
-			dom,
-			0,
-			0,
-			dom.naturalWidth,
-			dom.naturalHeight,
-			0,
-			0,
-			ACCENT_COLOR_SAMPLE_SIZE,
-			ACCENT_COLOR_SAMPLE_SIZE
-		);
-		imageData = ctx.getImageData(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE).data;
-	} catch (error) {
-		console.debug('Failed to sample accent color', error);
-		return;
-	}
-	const pixels = new Array(ACCENT_COLOR_SAMPLE_SIZE * ACCENT_COLOR_SAMPLE_SIZE);
-	for (let i = 0, pixelIndex = 0; i < imageData.length; i += 4, pixelIndex++) {
-		pixels[pixelIndex] = (
-			(imageData[i + 3] << 24 >>> 0)
-			| (imageData[i] << 16 >>> 0)
-			| (imageData[i + 1] << 8 >>> 0)
-			| imageData[i + 2]
-		) >>> 0;
-	}
-	const quantizedColors = QuantizerCelebi.quantize(pixels, 128);
-	const sortedQuantizedColors = Array.from(quantizedColors).sort((a, b) => b[1] - a[1]);
-
-	const mostFrequentColors = sortedQuantizedColors.slice(0, 5).map((x) => argb2Rgb(x[0]));
-	if (mostFrequentColors.every((x) => Math.max(...x) - Math.min(...x) < 5)) {
-		useGreyAccentColor();
-		return;
-	}
-
-	const ranked = Score.score(new Map(sortedQuantizedColors.slice(0, 50)));
-	const top = ranked[0];
-	const theme = themeFromSourceColor(top);
-
-	const variant = window.accentColorVariant ?? 'primary';
-
-	// theme.schemes.light.bgDarken = (Hct.from(theme.palettes.neutral.hue, theme.palettes.neutral.chroma, 97.5)).toInt();
-	updateAccentColor('rnp-accent-color-dark', theme.schemes.dark[variant]);
-	updateAccentColor('rnp-accent-color-on-primary-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 20)).toInt());
-	updateAccentColor('rnp-accent-color-shade-1-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 80)).toInt());
-	updateAccentColor('rnp-accent-color-shade-2-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 90)).toInt());
-	updateAccentColor('rnp-accent-color-bg-dark', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 20)).toInt());
-
-	updateAccentColor('rnp-accent-color-light', theme.schemes.light.onPrimaryContainer);
-	updateAccentColor('rnp-accent-color-on-primary-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 100)).toInt());
-	updateAccentColor('rnp-accent-color-shade-1-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 25)).toInt());
-	updateAccentColor('rnp-accent-color-shade-2-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 15)).toInt());
-	updateAccentColor('rnp-accent-color-bg-light', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 90)).toInt());
-}
-const recalcAccentColor = () => {
-	if (lastDom) {
-		calcAccentColor(lastDom);
-	}
-}
 
 let lastCDImage = '';
 const updateCDImage = () => {
@@ -225,27 +166,28 @@ const verticalAlignMiddleController = document.createElement('style');
 verticalAlignMiddleController.innerHTML = '';
 document.head.appendChild(verticalAlignMiddleController);
 
+let resizeRecalcRafId = 0;
+let pendingResizeFlipSnapshot = null;
 window.addEventListener('resize', () => {
-	recalculateTitleSize(true);
-	applyV3LyricPageAlignment();
+	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS) || resizeRecalcRafId) {
+		return;
+	}
+	resizeRecalcRafId = requestAnimationFrame(() => {
+		resizeRecalcRafId = 0;
+		if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+			return;
+		}
+		recalculateTitleSize(true);
+		applyV3LyricPageAlignment();
+		if (pendingResizeFlipSnapshot) {
+			const snapshot = pendingResizeFlipSnapshot;
+			pendingResizeFlipSnapshot = null;
+			playRnpLayoutSnapshot(snapshot);
+		}
+	});
 });
 window.addEventListener('recalc-lyrics', applyV3LyricPageAlignment);
 
-const moveTags = () => {
-	const titleBase = document.querySelector(".g-single-track .g-singlec-ct .n-single .mn .head .inf .title");
-	if (!titleBase) {
-		return;
-	}
-	const tags = titleBase.querySelector("h1 > .name > .tag-wrap");
-	if (!tags) {
-		return;
-	}
-	const existingTags = titleBase.querySelector("h1 > .tag-wrap");
-	if (existingTags) {
-		existingTags.remove();
-	}
-	titleBase.querySelector("h1").appendChild(tags);
-}
 const ensureTitleScrollStructure = (titleContainer) => {
 	if ((titleContainer?.firstChild?.nodeType ?? 0) === 3) {
 		const titleInner = document.createElement('span');
@@ -311,7 +253,6 @@ const measureTitleTextWidth = (referenceElement, text) => {
 	return measuredWidth;
 };
 const calcTitleScroll = () => {
-	moveTags();
 	const titleContainer = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title .name`)
 		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title .name');
 	if (!titleContainer) {
@@ -389,1136 +330,6 @@ const syncRnpSettingsState = (view = getRnpView()) => {
 	view?.classList?.toggle(RNP_SETTINGS_OPEN_CLASS, isOpen);
 	view?.querySelector('.rnp-window-tool-settings')?.classList?.toggle('is-active', isOpen);
 	return isOpen;
-};
-const NATIVE_LYRIC_PAGE_BUTTON_SELECTOR = '.miniVinylWrapper';
-const NATIVE_BOTTOM_BAR_SELECTOR = 'footer';
-const NATIVE_WINDOW_CONTROL_SELECTOR = '.m-winctrl';
-const NATIVE_BOTTOM_BAR_CONTROL_SELECTOR = [
-	'button',
-	'a',
-	'input',
-	'select',
-	'textarea',
-	'[role="button"]',
-	'[role="link"]',
-	'[role="slider"]',
-	'[aria-disabled]',
-	'[data-action]',
-	'[tabindex]',
-	'.f-cp',
-	'.appkit-now-playing-slider',
-	'.am-music-controls',
-	'.am-music-progress-control',
-	'a[class*="btn"]',
-	'a[class*="link"]',
-	'a[class*="play"]',
-	'a[class*="pause"]',
-	'a[class*="prev"]',
-	'a[class*="next"]',
-	'a[class*="volume"]',
-	'[class*="slider"]',
-	'[class*="volume"]',
-	'[class*="progress"]',
-].join(',');
-const NATIVE_BOTTOM_BAR_META_HOST_SELECTOR = [
-	'.left',
-	'[class*="left"]',
-	'[class*="meta"]',
-	'[class*="info"]',
-	'[class*="song"]',
-	'[class*="title"]',
-].join(',');
-const NATIVE_BOTTOM_BAR_META_TEXT_AREA_SELECTOR = [
-	'.left [class*="info"]',
-	'.left [class*="meta"]',
-	'.left [class*="song"]',
-	'.left [class*="title"]',
-	'.left [class*="text"]',
-	'.left [class*="desc"]',
-	'[class*="songInfo"]',
-	'[class*="song-info"]',
-	'[class*="track-info"]',
-	'[class*="music-info"]',
-].join(',');
-const NATIVE_BOTTOM_BAR_META_TEXT_EXCLUDE_PATTERN = /play|pause|prev|previous|next|volume|playlist|queue|mode|setting|fullscreen|cover|\u64ad\u653e|\u6682\u505c|\u4e0a\u4e00|\u4e0b\u4e00|\u97f3\u91cf|\u64ad\u653e\u5217\u8868|\u64ad\u653e\u6a21\u5f0f|\u8bbe\u7f6e|\u5168\u5c4f|\u5c01\u9762/;
-const NATIVE_MENU_LAYER_SELECTOR = [
-	'[role="menu"]',
-	'[role="listbox"]',
-	'.m-layer',
-	'.u-arrlay',
-	'[class*="menu"]',
-	'[class*="popover"]',
-	'[class*="dropdown"]',
-	'[class*="context"]',
-].join(',');
-const NATIVE_MENU_ITEM_SELECTOR = [
-	'button',
-	'a',
-	'li',
-	'[role="menuitem"]',
-	'[role="option"]',
-	'[class*="item"]',
-	'[class*="option"]',
-	'[tabindex]',
-].join(',');
-const NATIVE_MENU_SPEED_PATTERN = /(?:^|[\s(])(?:0\.5|0\.75|1(?:\.0)?|1\.25|1\.5|2(?:\.0)?)x(?:$|[\s)])/;
-const NATIVE_MENU_CLOSE_DESCRIPTOR_PATTERN = /artist|album|歌手|专辑|speed|rate|倍速|速度|播放速度|播放倍速/;
-const WINDOW_CONTROL_LABEL_PATTERNS = {
-	minimize: /min|small|hide|minimize|\u6700\u5c0f/,
-	maximize: /max|restore|zoom|expand|maximize|\u6700\u5927|\u8fd8\u539f|\u7f29\u653e/,
-	close: /close|exit|quit|shutdown|\u5173\u95ed/,
-};
-const INTERACTIVE_WINDOW_CONTROL_SELECTOR = [
-	'button',
-	'[role="button"]',
-	'a',
-	'.btn',
-	'[class*="btn"]',
-	'[class*="button"]',
-	'[class*="close"]',
-	'[class*="min"]',
-	'[class*="max"]',
-	'[class*="zoom"]',
-].join(',');
-const EMPTY_IMAGE_URL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-const DEFAULT_COVER_IMAGE_URL = 'orpheus://cache/?https://p1.music.126.net/UeTuwE7pvjBpypWLudqukA==/3132508627578625.jpg';
-
-const normalizeText = (value) => String(value ?? '').trim();
-const resolveAlbumImageSize = (value = window.albumSize) => {
-	const size = Number(value || 210);
-	if (!Number.isFinite(size) || size <= 0) {
-		return 210;
-	}
-	return size === 200 ? 210 : Math.round(size);
-};
-const applyAlbumImageSize = (src, size = window.albumSize) => {
-	const resolvedSize = resolveAlbumImageSize(size);
-	let coverUrl = normalizeText(src);
-	if (!coverUrl || coverUrl.startsWith('data:image/gif;')) {
-		coverUrl = DEFAULT_COVER_IMAGE_URL;
-	}
-
-	if (/thumbnail=\d+y\d+/i.test(coverUrl)) {
-		return coverUrl.replace(/thumbnail=\d+y\d+/ig, `thumbnail=${resolvedSize}y${resolvedSize}`);
-	}
-	if (/(^|[?&])param=\d+y\d+/i.test(coverUrl)) {
-		return coverUrl.replace(/([?&])param=\d+y\d+/ig, `$1param=${resolvedSize}y${resolvedSize}`);
-	}
-	if (/music\.126\.net/i.test(coverUrl)) {
-		return `${coverUrl}${coverUrl.includes('?') ? '&' : '?'}param=${resolvedSize}y${resolvedSize}`;
-	}
-
-	return coverUrl;
-};
-
-const getPlayingArtists = (playingSong) => {
-	const artistCandidates = [
-		playingSong?.resourceArtists,
-		playingSong?.artists,
-		playingSong?.curTrack?.artists,
-		playingSong?.curTrack?.ar,
-		playingSong?.data?.artists,
-	];
-
-	for (const candidates of artistCandidates) {
-		if (!Array.isArray(candidates)) {
-			continue;
-		}
-
-		const artists = candidates
-			.map((artist) => ({
-				id: normalizeText(artist?.id),
-				name: normalizeText(artist?.name),
-			}))
-			.filter((artist) => artist.name);
-		if (artists.length > 0) {
-			return artists;
-		}
-	}
-
-	return [];
-};
-
-const getFirstPlayingName = (candidates) => {
-	for (const candidate of candidates) {
-		if (Array.isArray(candidate)) {
-			const name = candidate.map((value) => normalizeText(value)).filter(Boolean).join(' / ');
-			if (name) {
-				return name;
-			}
-			continue;
-		}
-
-		const name = normalizeText(candidate);
-		if (name) {
-			return name;
-		}
-	}
-
-	return '';
-};
-
-const getPlayingAlias = (playingSong, songDetail = null) => {
-	const alias = getFirstPlayingName([
-		songDetail?.alia,
-		songDetail?.alias,
-		playingSong?.curTrack?.alia,
-		playingSong?.curTrack?.alias,
-		playingSong?.originFromTrack?.alia,
-		playingSong?.originFromTrack?.alias,
-		playingSong?.data?.alia,
-		playingSong?.data?.alias,
-		playingSong?.alia,
-		playingSong?.alias,
-	]);
-	const translation = getFirstPlayingName([
-		songDetail?.transNames,
-		songDetail?.tns,
-		playingSong?.curTrack?.transNames,
-		playingSong?.curTrack?.tns,
-		playingSong?.originFromTrack?.transNames,
-		playingSong?.originFromTrack?.tns,
-		playingSong?.data?.transNames,
-		playingSong?.data?.tns,
-		playingSong?.transNames,
-		playingSong?.tns,
-	]);
-	const displayMode = getSetting('song-alias-display-mode', 'alias-first');
-
-	if (displayMode === 'translation-first') {
-		return translation || alias;
-	}
-	if (displayMode === 'both') {
-		return Array.from(new Set([alias, translation].filter(Boolean))).join('\n');
-	}
-	return alias || translation;
-};
-
-let cachedPlayingSongDetailId = '';
-let cachedPlayingSongDetail = null;
-let pendingPlayingSongDetailId = '';
-let playingSongDetailAbortController = null;
-let failedPlayingSongDetailId = '';
-let failedPlayingSongDetailAt = 0;
-
-const getCachedPlayingSongDetail = (songId) => (
-	normalizeText(songId) === cachedPlayingSongDetailId ? cachedPlayingSongDetail : null
-);
-
-const requestPlayingSongDetail = (songId) => {
-	const normalizedSongId = normalizeText(songId);
-	if (!/^\d+$/.test(normalizedSongId)) {
-		return null;
-	}
-	if (cachedPlayingSongDetailId === normalizedSongId || pendingPlayingSongDetailId === normalizedSongId) {
-		return null;
-	}
-	if (failedPlayingSongDetailId === normalizedSongId && Date.now() - failedPlayingSongDetailAt < 30000) {
-		return null;
-	}
-
-	playingSongDetailAbortController?.abort();
-	const abortController = new AbortController();
-	playingSongDetailAbortController = abortController;
-	pendingPlayingSongDetailId = normalizedSongId;
-
-	return fetchSongDetailBySongId(normalizedSongId, { signal: abortController.signal })
-		.then((songDetail) => {
-			if (abortController.signal.aborted) {
-				return null;
-			}
-			pendingPlayingSongDetailId = '';
-			if (!songDetail) {
-				return null;
-			}
-			cachedPlayingSongDetailId = normalizedSongId;
-			cachedPlayingSongDetail = songDetail;
-			failedPlayingSongDetailId = '';
-			failedPlayingSongDetailAt = 0;
-			return songDetail;
-		})
-		.catch((error) => {
-			if (!abortController.signal.aborted) {
-				pendingPlayingSongDetailId = '';
-				failedPlayingSongDetailId = normalizedSongId;
-				failedPlayingSongDetailAt = Date.now();
-				console.debug(`Failed to fetch song detail for ${normalizedSongId}`, error);
-			}
-			return null;
-		});
-};
-
-const getPlayingAlbumInfo = (playingSong) => {
-	const albumCandidates = [
-		{
-			id: playingSong?.resourceAlbum?.id,
-			name: playingSong?.resourceAlbum?.name,
-		},
-		{
-			id: playingSong?.resourceAlbumId,
-			name: playingSong?.resourceAlbumName,
-		},
-		{
-			id: playingSong?.curTrack?.album?.id,
-			name: playingSong?.curTrack?.album?.name,
-		},
-		{
-			id: playingSong?.curTrack?.al?.id,
-			name: playingSong?.curTrack?.al?.name,
-		},
-		{
-			id: playingSong?.data?.album?.id,
-			name: playingSong?.data?.album?.name,
-		},
-	];
-
-	for (const album of albumCandidates) {
-		const albumName = normalizeText(album?.name);
-		if (albumName) {
-			return {
-				id: normalizeText(album?.id),
-				name: albumName,
-			};
-		}
-	}
-
-	return {
-		id: '',
-		name: '',
-	};
-};
-
-const getPlayingCoverUrl = (playingSong) => {
-	const coverCandidates = [
-		playingSong?.resourceCoverUrl,
-		playingSong?.curTrack?.album?.picUrl,
-		playingSong?.curTrack?.al?.picUrl,
-		playingSong?.curTrack?.coverUrl,
-		playingSong?.data?.album?.picUrl,
-	];
-
-	for (const candidate of coverCandidates) {
-		const coverUrl = normalizeText(candidate);
-		if (coverUrl) {
-			return applyAlbumImageSize(coverUrl);
-		}
-	}
-
-	return applyAlbumImageSize(EMPTY_IMAGE_URL);
-};
-
-const getCurrentPlayingInfo = () => {
-	const playingSong = getPlayingSong() ?? {};
-	const artists = getPlayingArtists(playingSong);
-	const album = getPlayingAlbumInfo(playingSong);
-	const songId = getPlayingSongId();
-	const songDetail = getCachedPlayingSongDetail(songId);
-	const title = normalizeText(
-		playingSong?.resourceName
-		?? playingSong?.name
-		?? playingSong?.curTrack?.name
-		?? playingSong?.data?.name
-	) || 'Unknown Song';
-
-	return {
-		songId,
-		title,
-		artists,
-		artistText: artists.map((artist) => artist.name).join(' / ') || 'Unknown Artist',
-		alias: getPlayingAlias(playingSong, songDetail),
-		album,
-		coverUrl: getPlayingCoverUrl(playingSong),
-	};
-};
-
-const clearElementChildren = (element) => {
-	if (element) element.textContent = '';
-};
-
-const NATIVE_NAVIGABLE_SELECTOR = [
-	'a',
-	'button',
-	'[role="button"]',
-	'[role="menuitem"]',
-	'[data-action]',
-	'[onclick]',
-	'[_nk]',
-	'.f-cp',
-	'.link',
-	'[tabindex]',
-].join(',');
-const NATIVE_MORE_BUTTON_PATTERN = /more|\u66f4\u591a|menu|\u8be6\u60c5|\u5c55\u5f00/;
-const NATIVE_ARTIST_TARGET_EXCLUDE_PATTERN = /play|pause|prev|previous|next|volume|playlist|queue|mode|close|setting|fullscreen|\u64ad\u653e|\u6682\u505c|\u4e0a\u4e00|\u4e0b\u4e00|\u97f3\u91cf|\u64ad\u653e\u5217\u8868|\u64ad\u653e\u6a21\u5f0f|\u5173\u95ed|\u8bbe\u7f6e|\u5168\u5c4f|\u66f4\u591a/;
-const NATIVE_MORE_BUTTON_EXCLUDE_PATTERN = /play|pause|prev|previous|next|volume|playlist|queue|mode|favorite|like|\u64ad\u653e|\u6682\u505c|\u4e0a\u4e00|\u4e0b\u4e00|\u97f3\u91cf|\u64ad\u653e\u5217\u8868|\u64ad\u653e\u6a21\u5f0f|\u7ea2\u5fc3|\u6536\u85cf/;
-const NATIVE_ALBUM_TARGET_PATTERN = /album|\u4e13\u8f91/;
-
-const normalizeComparableText = (value) => normalizeText(value).toLowerCase().replace(/\s+/g, '');
-
-const ROOT_ROUTER_CANDIDATES = [
-	() => getNCMStore()?.router,
-	() => getNCMStore()?.history,
-	() => getNCMStore()?.getState?.()?.router,
-	() => getNCMStore()?.getState?.()?.history,
-	() => document.getElementById('root')?._reactRootContainer?._internalRoot?.current?.child?.child?.memoizedProps,
-	() => document.getElementById('root')?._reactRootContainer?._internalRoot?.current?.child?.memoizedProps,
-	() => document.getElementById('root')?._reactRootContainer?._internalRoot?.current?.memoizedProps,
-];
-
-const normalizeRoutePath = (href) => {
-	const normalizedHref = normalizeText(href);
-	if (!normalizedHref || normalizedHref.startsWith('javascript:')) {
-		return '';
-	}
-
-	const nextHash = normalizedHref.startsWith('#') ? normalizedHref : `#${normalizedHref}`;
-	const nextPath = nextHash.replace(/^#/, '');
-	return nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-};
-
-const getRouteNavigator = () => {
-	const visited = new Set();
-	const candidates = [];
-
-	for (const getCandidate of ROOT_ROUTER_CANDIDATES) {
-		try {
-			const candidate = getCandidate();
-			if (candidate) {
-				candidates.push(candidate);
-			}
-		} catch (error) {
-			console.debug('Failed to resolve router candidate', error);
-		}
-	}
-
-	while (candidates.length > 0) {
-		const candidate = candidates.shift();
-		if (!candidate || visited.has(candidate)) {
-			continue;
-		}
-		visited.add(candidate);
-
-		if (typeof candidate.navigate === 'function') {
-			return (path) => candidate.navigate(path);
-		}
-		if (typeof candidate.push === 'function') {
-			return (path) => candidate.push(path);
-		}
-		if (typeof candidate.replace === 'function' && typeof candidate.location === 'object') {
-			return (path) => candidate.replace(path);
-		}
-
-		['router', 'history', 'navigator', 'props'].forEach((key) => {
-			const nested = candidate?.[key];
-			if (nested && typeof nested === 'object') {
-				candidates.push(nested);
-			}
-		});
-	}
-
-	return null;
-};
-
-const dispatchRouteFallbackEvents = (oldURL, newURL) => {
-	try {
-		if (typeof HashChangeEvent === 'function') {
-			window.dispatchEvent(new HashChangeEvent('hashchange', {
-				oldURL,
-				newURL,
-			}));
-		} else {
-			window.dispatchEvent(new Event('hashchange'));
-		}
-	} catch (error) {
-		window.dispatchEvent(new Event('hashchange'));
-	}
-
-	try {
-		if (typeof PopStateEvent === 'function') {
-			window.dispatchEvent(new PopStateEvent('popstate', {
-				state: window.history?.state,
-			}));
-		} else {
-			window.dispatchEvent(new Event('popstate'));
-		}
-	} catch (error) {
-		window.dispatchEvent(new Event('popstate'));
-	}
-};
-
-const fallbackNavigateWithinApp = (normalizedHref) => {
-	const nextHash = normalizedHref.startsWith('#') ? normalizedHref : `#${normalizedHref}`;
-	const oldURL = window.location.href;
-	const newURL = new URL(window.location.href);
-	newURL.hash = nextHash;
-
-	try {
-		window.location.hash = nextHash;
-	} catch (error) {
-		window.location.href = nextHash;
-	}
-
-	if (window.location.hash !== nextHash) {
-		window.location.hash = nextHash;
-	}
-	dispatchRouteFallbackEvents(oldURL, newURL.toString());
-};
-
-const navigateWithinApp = (href) => {
-	const normalizedHref = normalizeText(href);
-	if (!normalizedHref || normalizedHref.startsWith('javascript:')) {
-		return false;
-	}
-
-	closeRnpLyricPage();
-	const nextPath = normalizeRoutePath(normalizedHref);
-	window.setTimeout(() => {
-		const routeNavigator = getRouteNavigator();
-		if (routeNavigator && nextPath) {
-			try {
-				routeNavigator(nextPath);
-				window.setTimeout(() => {
-					const currentRoute = normalizeComparableText(`${window.location.pathname}${window.location.search}${window.location.hash}`);
-					const targetRoute = normalizeComparableText(nextPath);
-					if (!currentRoute.includes(targetRoute)) {
-						fallbackNavigateWithinApp(normalizedHref);
-					}
-				}, 48);
-				return;
-			} catch (error) {
-				console.warn('Failed to navigate with app router, falling back to hash navigation', error);
-			}
-		}
-		fallbackNavigateWithinApp(normalizedHref);
-	}, 0);
-	return true;
-};
-
-const appendLineSeparator = (container, label = '/', className = 'rnp-line-separator') => {
-	const separator = document.createElement('span');
-	separator.textContent = label;
-	separator.className = className;
-	container.appendChild(separator);
-	return separator;
-};
-
-const getVisibleNativeBottomBar = () => (
-	Array.from(document.querySelectorAll(NATIVE_BOTTOM_BAR_SELECTOR)).find((element) => (
-		!element.closest(`#${RNP_VIEW_ID}`) && isVisibleElement(element)
-	)) ?? null
-);
-
-const getVisibleNativeMenuLayers = () => (
-	sortElementsByPosition(
-		Array.from(document.querySelectorAll(NATIVE_MENU_LAYER_SELECTOR)).filter((element) => (
-			!element.closest(`#${RNP_VIEW_ID}`)
-			&& isVisibleElement(element)
-			&& normalizeText(element.textContent)
-		))
-	)
-);
-
-const getActiveNativeMenuLayer = () => {
-	const layers = getVisibleNativeMenuLayers();
-	return layers[layers.length - 1] ?? null;
-};
-
-const getNavigableAncestor = (element, boundary = document.body) => {
-	for (let node = element; node && node !== boundary; node = node.parentElement) {
-		if (node.matches?.(NATIVE_NAVIGABLE_SELECTOR)) {
-			return node;
-		}
-	}
-	if (boundary?.matches?.(NATIVE_NAVIGABLE_SELECTOR)) {
-		return boundary;
-	}
-	return null;
-};
-
-const closeRnpLyricPageSoon = () => {
-	window.setTimeout(() => {
-		closeRnpLyricPage();
-	}, 0);
-	return true;
-};
-
-const disarmCloseAfterNativeMenu = () => {
-	pendingCloseAfterNativeMenu = false;
-	clearTimeout(pendingCloseAfterNativeMenuTimer);
-};
-
-const armCloseAfterNativeMenu = () => {
-	pendingCloseAfterNativeMenu = true;
-	clearTimeout(pendingCloseAfterNativeMenuTimer);
-	pendingCloseAfterNativeMenuTimer = window.setTimeout(() => {
-		disarmCloseAfterNativeMenu();
-	}, 8000);
-};
-
-const activateNativeNavigationTarget = (target, { allowHidden = false } = {}) => {
-	if (!target || (!allowHidden && !isVisibleElement(target))) {
-		return false;
-	}
-	return clickDomElement(target, allowHidden ? null : getElementCenterPoint(target));
-};
-
-const clickNativeNavigationTarget = (target) => {
-	return activateNativeNavigationTarget(target);
-};
-
-const getNativeJumpDescriptor = (element) => normalizeComparableText([
-	getElementDescriptor(element),
-	element?.getAttribute?.('_nk'),
-	element?.getAttribute?.('href'),
-].join(' '));
-
-const getNativeJumpText = (element) => normalizeComparableText(
-	element?.getAttribute?.('title') || element?.textContent
-);
-
-const findNativeArtistJumpTarget = (artist) => {
-	const artistName = normalizeComparableText(artist?.name);
-	const artistId = normalizeComparableText(artist?.id);
-	if (!artistName) {
-		return null;
-	}
-
-	const candidates = sortElementsByPosition(
-		Array.from(document.querySelectorAll('.author span, .author [_nk], .author .link, .author'))
-			.filter((element) => (
-				!element.closest(`#${RNP_VIEW_ID}`)
-				&& isVisibleElement(element)
-				&& normalizeText(element.textContent)
-			))
-	);
-	const scoredTargets = new Map();
-
-	for (const element of candidates) {
-		const text = getNativeJumpText(element);
-		const descriptor = getNativeJumpDescriptor(element);
-		if (!text || (!text.includes(artistName) && !(artistId && descriptor.includes(artistId)))) {
-			continue;
-		}
-
-		const target = element.matches?.('[_nk], .link, a, button, [role="button"]')
-			? element
-			: getNavigableAncestor(element, element.closest('.author') ?? document.body) ?? element;
-		if (!target || target.closest?.(`#${RNP_VIEW_ID}`) || scoredTargets.has(target) || !isVisibleElement(target)) {
-			continue;
-		}
-
-		const targetText = getNativeJumpText(target);
-		const targetDescriptor = getNativeJumpDescriptor(target);
-		let score = 0;
-		if (targetText === artistName) {
-			score += 30;
-		} else if (text === artistName) {
-			score += 24;
-		} else if (targetText.includes(artistName) || text.includes(artistName)) {
-			score += 10;
-		}
-		if (artistId && targetDescriptor.includes(artistId)) {
-			score += 16;
-		}
-		if (target.matches?.('[_nk]')) {
-			score += 10;
-		}
-		if (target.closest?.('.author')) {
-			score += 8;
-		}
-		if (targetText.includes('/') || targetText.includes(',')) {
-			score -= 8;
-		}
-		if (score > 0) {
-			scoredTargets.set(target, score);
-		}
-	}
-
-	return [...scoredTargets.entries()]
-		.sort((first, second) => second[1] - first[1])
-		.map(([target]) => target)[0] ?? null;
-};
-
-const findNativeArtistTarget = (artist) => {
-	const pageJumpTarget = findNativeArtistJumpTarget(artist);
-	if (pageJumpTarget) {
-		return pageJumpTarget;
-	}
-
-	const footer = getVisibleNativeBottomBar();
-	const artistName = normalizeComparableText(artist?.name);
-	const artistId = normalizeComparableText(artist?.id);
-	if (!footer || !artistName) {
-		return null;
-	}
-
-	const footerMetaHost = footer.querySelector('.left, [class*="left"]') ?? footer;
-	const scoredTargets = new Map();
-	const elementCandidates = sortElementsByPosition(
-		Array.from(footerMetaHost.querySelectorAll('a, button, [role="button"], span, div'))
-			.filter((element) => isVisibleElement(element))
-	);
-
-	for (const element of elementCandidates) {
-		const text = normalizeComparableText(element.textContent);
-		if (!text || !text.includes(artistName)) {
-			continue;
-		}
-
-		const target = getNavigableAncestor(element, footerMetaHost) ?? (element.matches?.(NATIVE_NAVIGABLE_SELECTOR) ? element : null);
-		if (!target || scoredTargets.has(target) || !isVisibleElement(target)) {
-			continue;
-		}
-
-		const descriptor = getElementDescriptor(target);
-		const targetText = normalizeComparableText(target.textContent);
-		const elementText = normalizeComparableText(element.textContent);
-		let score = 0;
-		if (artistId && descriptor.includes(artistId)) {
-			score += 8;
-		}
-		if (/artist|\u6b4c\u624b/.test(descriptor)) {
-			score += 6;
-		}
-		if (elementText === artistName) {
-			score += 12;
-		} else if (elementText.startsWith(artistName) || elementText.endsWith(artistName)) {
-			score += 8;
-		}
-		if (targetText === artistName) {
-			score += 10;
-		} else if (targetText.includes(artistName)) {
-			score += 4;
-		}
-		if (/[/,&]| feat\.| ft\.|、|，|,/.test(targetText)) {
-			score -= 6;
-		}
-		if (target.tagName === 'A') {
-			score += 2;
-		}
-		if (NATIVE_ARTIST_TARGET_EXCLUDE_PATTERN.test(descriptor)) {
-			score -= 10;
-		}
-		if (score > 0) {
-			scoredTargets.set(target, score);
-		}
-	}
-
-	return [...scoredTargets.entries()]
-		.sort((first, second) => second[1] - first[1])
-		.map(([target]) => target)[0] ?? null;
-};
-
-const findNativeMoreButton = () => {
-	const footer = getVisibleNativeBottomBar();
-	if (!footer) {
-		return null;
-	}
-
-	const buttonCandidates = sortElementsByPosition(
-		Array.from(footer.querySelectorAll('button, a, [role="button"]'))
-			.filter((element) => !element.closest(`#${RNP_VIEW_ID}`) && isVisibleElement(element))
-	);
-	const scoredButtons = buttonCandidates.map((button) => {
-		const descriptor = getElementDescriptor(button);
-		const rect = button.getBoundingClientRect?.() ?? { left: 0 };
-		let score = rect.left / Math.max(window.innerWidth || 1, 1);
-		if (NATIVE_MORE_BUTTON_PATTERN.test(descriptor)) {
-			score += 8;
-		}
-		if (button.closest('.right, [class*="right"]')) {
-			score += 2;
-		}
-		if (NATIVE_MORE_BUTTON_EXCLUDE_PATTERN.test(descriptor)) {
-			score -= 10;
-		}
-		return { button, score };
-	});
-
-	return scoredButtons
-		.sort((first, second) => second.score - first.score)
-		.find(({ score }) => score > 0)?.button ?? null;
-};
-
-const findNativeAlbumMenuTarget = (album) => {
-	const albumId = normalizeComparableText(album?.id);
-	const albumName = normalizeComparableText(album?.name);
-	const scoredTargets = new Map();
-	const menuCandidates = sortElementsByPosition(
-		Array.from(document.querySelectorAll('a, button, li, [role="button"], [role="menuitem"], [data-action], [tabindex]'))
-			.filter((element) => (
-				!element.closest(`#${RNP_VIEW_ID}`)
-				&& !element.closest(NATIVE_BOTTOM_BAR_SELECTOR)
-				&& isVisibleElement(element)
-			))
-	);
-
-	for (const element of menuCandidates) {
-		const target = getNavigableAncestor(element) ?? (element.matches?.(NATIVE_NAVIGABLE_SELECTOR) ? element : null);
-		if (!target || scoredTargets.has(target) || !isVisibleElement(target)) {
-			continue;
-		}
-
-		const descriptor = getElementDescriptor(target);
-		const href = normalizeText(target.getAttribute?.('href'));
-		const text = normalizeComparableText(target.textContent);
-		let score = 0;
-		if (albumId && descriptor.includes(albumId)) {
-			score += 10;
-		}
-		if (albumName && text.includes(albumName)) {
-			score += 7;
-		}
-		if (NATIVE_ALBUM_TARGET_PATTERN.test(descriptor)) {
-			score += 6;
-		}
-		if (/album/.test(href.toLowerCase())) {
-			score += 6;
-		}
-		if (target.closest('[role="menu"], .m-layer, .u-arrlay, [class*="menu"], [class*="popover"], [class*="dropdown"]')) {
-			score += 2;
-		}
-		if (/artist|\u6b4c\u624b|playlist|queue|\u64ad\u653e\u5217\u8868/.test(descriptor)) {
-			score -= 4;
-		}
-		if (score > 0) {
-			scoredTargets.set(target, score);
-		}
-	}
-
-	return [...scoredTargets.entries()]
-		.sort((first, second) => second[1] - first[1])
-		.map(([target]) => target)[0] ?? null;
-};
-
-const findNativeAlbumInfoTarget = (album) => {
-	const albumId = normalizeComparableText(album?.id);
-	const albumName = normalizeComparableText(album?.name);
-	const candidates = Array.from(document.querySelectorAll([
-		'li.info.album .link',
-		'.info.album .link',
-		'[class~="info"][class~="album"] .link',
-		'.g-single [class*="album"] .link',
-	].join(',')))
-		.filter((element) => (
-			!element.closest(`#${RNP_VIEW_ID}`)
-			&& !element.closest(NATIVE_BOTTOM_BAR_SELECTOR)
-		));
-	const scoredTargets = candidates
-		.map((element) => {
-			const row = element.closest('li.info.album, .info.album, [class~="info"][class~="album"]');
-			const descriptor = `${getElementDescriptor(element)} ${getElementDescriptor(row)}`;
-			const text = normalizeComparableText(
-				element.textContent
-				|| element.getAttribute?.('title')
-				|| element.getAttribute?.('aria-label')
-			);
-			let score = 0;
-			if (albumName && text === albumName) {
-				score += 16;
-			} else if (albumName && text.includes(albumName)) {
-				score += 10;
-			}
-			if (albumName && descriptor.includes(albumName)) {
-				score += 4;
-			}
-			if (albumId && descriptor.includes(albumId)) {
-				score += 6;
-			}
-			if (row) {
-				score += 12;
-			}
-			if (/\u4e13\u8f91|album/.test(normalizeText(row?.textContent) || descriptor)) {
-				score += 6;
-			}
-			if (element.closest('.g-single')) {
-				score += 4;
-			}
-			if (element.closest('[data-rnp-hidden="true"]')) {
-				score += 4;
-			}
-			if (/\blink\b/.test(element.className || '')) {
-				score += 2;
-			}
-			if (/artist|\u6b4c\u624b|author|playlist|queue|\u64ad\u653e\u5217\u8868/.test(descriptor)) {
-				score -= 12;
-			}
-			return { element, score };
-		})
-		.filter(({ score }) => score > 0)
-		.sort((first, second) => second.score - first.score);
-
-	return scoredTargets[0]?.element ?? null;
-};
-
-const waitForNativeMenu = (delay = 80) => new Promise((resolve) => {
-	window.setTimeout(resolve, delay);
-});
-
-const openArtistByName = (artist) => {
-	const target = findNativeArtistTarget(artist);
-	if (target && getNativeJumpText(target) === normalizeComparableText(artist?.name) && clickNativeNavigationTarget(target)) {
-		return closeRnpLyricPageSoon();
-	}
-	return false;
-};
-
-const openMoreFromNativeUI = () => {
-	const moreButton = findNativeMoreButton();
-	if (clickNativeNavigationTarget(moreButton)) {
-		armCloseAfterNativeMenu();
-		return true;
-	}
-	return false;
-};
-
-const openAlbumInfoTargetFromNativeUI = async (albumInfoTarget, fallbackHref = '') => {
-	if (!albumInfoTarget) {
-		return false;
-	}
-
-	closeRnpLyricPage();
-	await waitForNativeMenu(32);
-	const clicked = clickNativeNavigationTarget(albumInfoTarget)
-		|| activateNativeNavigationTarget(albumInfoTarget, { allowHidden: true });
-	if (clicked) {
-		return true;
-	}
-	return false;
-};
-
-const openAlbumFromNativeUI = async (album, fallbackHref = '') => {
-	const albumInfoTarget = findNativeAlbumInfoTarget(album);
-	if (await openAlbumInfoTargetFromNativeUI(albumInfoTarget, fallbackHref)) {
-		return true;
-	}
-
-	const moreButton = findNativeMoreButton();
-	if (clickNativeNavigationTarget(moreButton)) {
-		await waitForNativeMenu();
-		const albumTarget = findNativeAlbumMenuTarget(album);
-		if (clickNativeNavigationTarget(albumTarget)) {
-			return closeRnpLyricPageSoon();
-		}
-	}
-	return false;
-};
-
-const appendLineLink = (container, label, { href = '', onNavigate = null, className = '' } = {}) => {
-	const link = document.createElement('a');
-	link.href = href || 'javascript:void(0)';
-	if (className) {
-		link.className = className;
-	}
-	const text = document.createElement('span');
-	text.textContent = label;
-	link.appendChild(text);
-	if (href || typeof onNavigate === 'function') {
-		let lastNavigationAt = 0;
-		const triggerNavigation = () => {
-			const now = Date.now();
-			if (now - lastNavigationAt < 120) {
-				return true;
-			}
-			lastNavigationAt = now;
-			if (typeof onNavigate === 'function') {
-				const handled = onNavigate();
-				if (handled) {
-					return handled;
-				}
-			}
-			return href ? navigateWithinApp(href) : false;
-		};
-		link.addEventListener('click', (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			triggerNavigation();
-		});
-		link.addEventListener('keydown', (event) => {
-			if (event.key !== 'Enter' && event.key !== ' ') {
-				return;
-			}
-			event.preventDefault();
-			triggerNavigation();
-		});
-	}
-	container.appendChild(link);
-	return link;
-};
-
-const findNativeBottomBarMetaTextArea = (bottomBar) => {
-	if (!bottomBar) {
-		return null;
-	}
-
-	const currentInfo = getCurrentPlayingInfo();
-	const artistNames = currentInfo.artists
-		.map((artist) => normalizeComparableText(artist?.name))
-		.filter(Boolean);
-	const titleText = normalizeComparableText(currentInfo.title);
-	if (artistNames.length === 0) {
-		return null;
-	}
-
-	const candidates = sortElementsByPosition(
-		Array.from(bottomBar.querySelectorAll(NATIVE_BOTTOM_BAR_META_TEXT_AREA_SELECTOR)).filter((element) => (
-			isVisibleElement(element)
-			&& normalizeText(element.textContent)
-			&& !element.querySelector('img, picture, video, canvas, [class*="cover"], [class*="vinyl"]')
-		))
-	);
-
-	const scoreArtistArea = (element) => {
-		const text = normalizeComparableText(element.textContent);
-		if (!text) {
-			return -Infinity;
-		}
-
-		let score = 0;
-		for (const artistName of artistNames) {
-			if (text === artistName) {
-				score += 12;
-			} else if (text.includes(artistName)) {
-				score += 6;
-			}
-		}
-		if (titleText && text.includes(titleText)) {
-			score -= 10;
-		}
-		if (/[/,&]| feat\.| ft\.|、|，|,/.test(text)) {
-			score += 1;
-		}
-		if (/artist|\u6b4c\u624b/.test(getElementDescriptor(element))) {
-			score += 3;
-		}
-		return score;
-	};
-
-	const bestCandidate = candidates
-		.map((element) => ({ element, score: scoreArtistArea(element) }))
-		.sort((first, second) => second.score - first.score)[0];
-	if (bestCandidate?.score > 0) {
-		return bestCandidate.element;
-	}
-
-	const leftHost = bottomBar.querySelector('.left, [class*="left"]');
-	if (!leftHost || !isVisibleElement(leftHost)) {
-		return null;
-	}
-
-	const fallbackCandidates = sortElementsByPosition(
-		Array.from(leftHost.querySelectorAll('a, span, p, div, strong, em')).filter((element) => (
-			isVisibleElement(element)
-			&& normalizeText(element.textContent)
-			&& !element.querySelector('img, picture, video, canvas, [class*="cover"], [class*="vinyl"]')
-		))
-	);
-	return fallbackCandidates
-		.map((element) => ({ element, score: scoreArtistArea(element) }))
-		.sort((first, second) => second.score - first.score)
-		.find(({ score }) => score > 0)?.element ?? null;
-};
-
-const isNativeBottomBarMetaTextTarget = (element, bottomBar) => {
-	const resolvedElement = getEventTargetElement(element);
-	if (!resolvedElement || !bottomBar?.contains?.(resolvedElement)) {
-		return false;
-	}
-	if (resolvedElement.closest(NATIVE_BOTTOM_BAR_CONTROL_SELECTOR)) {
-		return false;
-	}
-	const metaHost = resolvedElement.closest(NATIVE_BOTTOM_BAR_META_HOST_SELECTOR);
-	if (!metaHost || !bottomBar.contains(metaHost)) {
-		return false;
-	}
-	const artistArea = findNativeBottomBarMetaTextArea(bottomBar);
-	if (!artistArea || (!artistArea.contains(resolvedElement) && !resolvedElement.contains?.(artistArea))) {
-		return false;
-	}
-	const textCarrier = resolvedElement.closest('a, span, p, div, strong, em') ?? resolvedElement;
-	const text = normalizeText(textCarrier.textContent || metaHost.textContent);
-	if (!text) {
-		return false;
-	}
-	const descriptor = `${getElementDescriptor(textCarrier)} ${getElementDescriptor(metaHost)}`;
-	return !NATIVE_BOTTOM_BAR_META_TEXT_EXCLUDE_PATTERN.test(descriptor);
-};
-
-const getNativeMenuActionTarget = (element) => {
-	const resolvedElement = getEventTargetElement(element);
-	if (!resolvedElement || resolvedElement.closest?.(`#${RNP_VIEW_ID}`)) {
-		return null;
-	}
-
-	const menuLayer = resolvedElement.closest?.(NATIVE_MENU_LAYER_SELECTOR);
-	if (menuLayer && (!isVisibleElement(menuLayer) || menuLayer.closest(`#${RNP_VIEW_ID}`))) {
-		return null;
-	}
-
-	const boundary = menuLayer ?? document.body;
-	const actionTarget = resolvedElement.closest?.(NATIVE_MENU_ITEM_SELECTOR)
-		?? getNavigableAncestor(resolvedElement, boundary)
-		?? resolvedElement;
-	if (!actionTarget || actionTarget === menuLayer || !isVisibleElement(actionTarget)) {
-		return null;
-	}
-	if (actionTarget.closest?.(`#${RNP_VIEW_ID}`) || actionTarget.closest?.(NATIVE_BOTTOM_BAR_SELECTOR)) {
-		return null;
-	}
-
-	const descriptor = getElementDescriptor(actionTarget);
-	const text = normalizeText(actionTarget.textContent || actionTarget.getAttribute?.('aria-label') || actionTarget.getAttribute?.('title'));
-	if (!text || /more|\u66f4\u591a/.test(descriptor)) {
-		return null;
-	}
-	const normalizedText = normalizeComparableText(text);
-	const normalizedDescriptor = normalizeComparableText(descriptor);
-	const currentInfo = getCurrentPlayingInfo();
-	const artistMatched = currentInfo.artists.some((artist) => {
-		const name = normalizeComparableText(artist?.name);
-		return name && (normalizedText.includes(name) || normalizedDescriptor.includes(name));
-	});
-	const albumName = normalizeComparableText(currentInfo.album?.name);
-	const albumMatched = albumName && (normalizedText.includes(albumName) || normalizedDescriptor.includes(albumName));
-	const speedMatched = NATIVE_MENU_SPEED_PATTERN.test(text.toLowerCase()) || /倍速|速度|speed|rate/.test(descriptor);
-	const descriptorMatched = NATIVE_MENU_CLOSE_DESCRIPTOR_PATTERN.test(descriptor);
-	if (!artistMatched && !albumMatched && !speedMatched && !descriptorMatched) {
-		return null;
-	}
-
-	return actionTarget;
-};
-
-let hasBoundNativeMenuCloseInterceptor = false;
-const bindNativeMenuCloseInterceptor = () => {
-	if (hasBoundNativeMenuCloseInterceptor) {
-		return;
-	}
-	hasBoundNativeMenuCloseInterceptor = true;
-	const handleNativeMenuCloseEvent = (event) => {
-		if (!pendingCloseAfterNativeMenu) {
-			return;
-		}
-
-		const pointTarget = getEventTargetElement(document.elementFromPoint?.(event.clientX ?? 0, event.clientY ?? 0));
-		const actionTarget = getNativeMenuActionTarget(event.target) ?? getNativeMenuActionTarget(pointTarget);
-		if (actionTarget) {
-			disarmCloseAfterNativeMenu();
-			window.setTimeout(() => {
-				if (document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
-					closeRnpLyricPage();
-				}
-			}, 0);
-			return;
-		}
-
-		const activeMenuLayer = getActiveNativeMenuLayer();
-		if (!activeMenuLayer || (!activeMenuLayer.contains(event.target) && !activeMenuLayer.contains(pointTarget))) {
-			disarmCloseAfterNativeMenu();
-		}
-	};
-	['pointerup', 'mouseup', 'click'].forEach((eventName) => {
-		document.addEventListener(eventName, handleNativeMenuCloseEvent, true);
-	});
 };
 
 const applyV3LyricPageAlignment = () => {
@@ -1606,18 +417,10 @@ const updateV3LyricPageInfo = () => {
 	}
 	lastV3LyricPageSignature = nextSignature;
 
-	const headerName = page.querySelector('.g-singlec-hd .wrap .name');
-	const headerLyric = page.querySelector('.g-singlec-hd .wrap .lyric');
 	const titleInner = page.querySelector('.title .name .name-inner');
 	const alias = page.querySelector('.info .alias');
 	const coverImage = page.querySelector('.n-single .cdimg img');
 
-	if (headerName) {
-		headerName.textContent = info.title;
-	}
-	if (headerLyric) {
-		headerLyric.textContent = info.artistText;
-	}
 	if (titleInner) {
 		titleInner.textContent = info.title;
 	}
@@ -1752,8 +555,6 @@ const getV3LyricPage = () => document.querySelector(`#${RNP_VIEW_ID} .g-single`)
 const getRnpView = () => document.getElementById(RNP_VIEW_ID);
 let v3LyricPagePatchPromise = null;
 let ensureV3LyricPagePatched = async () => getV3LyricPage();
-let pendingCloseAfterNativeMenu = false;
-let pendingCloseAfterNativeMenuTimer = 0;
 
 const resetRnpEdgeRevealState = (view = getRnpView(), { keepTouchReveal = false } = {}) => {
 	view?.classList?.remove(RNP_WINDOW_TOOLS_VISIBLE_CLASS, RNP_CONTROL_THUMB_VISIBLE_CLASS);
@@ -1831,7 +632,6 @@ const closeNativeNowPlayingPage = () => {
 		page.style.setProperty('pointer-events', 'none', 'important');
 		page.style.setProperty('opacity', '0', 'important');
 	});
-	document.body.classList.remove('mq-playing-init');
 };
 
 const restoreNativeNowPlayingPage = () => {
@@ -1849,7 +649,6 @@ const restoreNativeNowPlayingPage = () => {
 const syncV3LyricPageState = () => {
 	const nowPlayingPage = getV3LyricPage();
 	const isOpen = document.body.classList.contains(RNP_PAGE_OPEN_CLASS);
-	document.body.classList.toggle('mq-playing', isOpen);
 	nowPlayingPage?.classList?.toggle('z-show', isOpen);
 	if (isOpen) {
 		closeNativeNowPlayingPage();
@@ -1934,356 +733,6 @@ const suppressEventAndBlur = (event) => {
 	event.currentTarget?.blur?.();
 };
 
-const getEventTargetElement = (value) => {
-	const target = value?.target ?? value;
-	if (!target) {
-		return null;
-	}
-	return target.nodeType === Node.TEXT_NODE ? target.parentElement : target;
-};
-
-const isEventPointInsideElement = (event, element) => {
-	if (!element || typeof event?.clientX !== 'number' || typeof event?.clientY !== 'number') {
-		return false;
-	}
-	const rect = element.getBoundingClientRect();
-	return rect.width > 0
-		&& rect.height > 0
-		&& event.clientX >= rect.left
-		&& event.clientX <= rect.right
-		&& event.clientY >= rect.top
-		&& event.clientY <= rect.bottom;
-};
-
-const sortElementsByPosition = (elements) => [...elements].sort((first, second) => {
-	const firstRect = first.getBoundingClientRect?.() ?? { top: 0, left: 0 };
-	const secondRect = second.getBoundingClientRect?.() ?? { top: 0, left: 0 };
-	if (Math.abs(firstRect.top - secondRect.top) > 2) {
-		return firstRect.top - secondRect.top;
-	}
-	return firstRect.left - secondRect.left;
-});
-
-const getElementDescriptor = (element) => [
-	element?.getAttribute?.('aria-label'),
-	element?.getAttribute?.('title'),
-	element?.getAttribute?.('data-action'),
-	element?.getAttribute?.('class'),
-	element?.textContent,
-	...Array.from(element?.children ?? []).flatMap((child) => [
-		child.getAttribute?.('aria-label'),
-		child.getAttribute?.('title'),
-		child.getAttribute?.('class'),
-	]),
-].join(' ').toLowerCase();
-
-const isVisibleElement = (element) => {
-	const rect = element?.getBoundingClientRect?.();
-	return Boolean(rect && rect.width > 0 && rect.height > 0);
-};
-
-const getElementCenterPoint = (element) => {
-	const rect = element?.getBoundingClientRect?.();
-	if (!rect) {
-		return {};
-	}
-	return {
-		clientX: rect.left + (rect.width / 2),
-		clientY: rect.top + (rect.height / 2),
-	};
-};
-
-const clickDomElement = (target, point = null) => {
-	if (!target) {
-		return false;
-	}
-
-	let dispatchTarget = target;
-	if (point) {
-		const pointTarget = getEventTargetElement(document.elementFromPoint?.(point.clientX, point.clientY));
-		if (pointTarget instanceof HTMLElement && (pointTarget === target || target.contains?.(pointTarget))) {
-			dispatchTarget = getInteractiveWindowControlAncestor(pointTarget, target) ?? pointTarget;
-		}
-	}
-
-	const eventInit = {
-		bubbles: true,
-		cancelable: true,
-		composed: true,
-		view: window,
-		button: 0,
-		...(point ?? {}),
-	};
-	const dispatchEventByType = (eventName, buttons) => {
-		const resolvedEventInit = {
-			...eventInit,
-			buttons,
-		};
-		if (eventName.startsWith('pointer') && typeof PointerEvent === 'function') {
-			dispatchTarget.dispatchEvent(new PointerEvent(eventName, {
-				...resolvedEventInit,
-				pointerId: 1,
-				isPrimary: true,
-				pointerType: 'mouse',
-			}));
-			return;
-		}
-		dispatchTarget.dispatchEvent(new MouseEvent(eventName, resolvedEventInit));
-	};
-	dispatchEventByType('pointerdown', 1);
-	dispatchEventByType('mousedown', 1);
-	dispatchEventByType('pointerup', 0);
-	dispatchEventByType('mouseup', 0);
-	if (typeof dispatchTarget.click === 'function') {
-		dispatchTarget.click();
-	} else if (dispatchTarget !== target && typeof target.click === 'function') {
-		target.click();
-	}
-	return true;
-};
-
-const isWindowControlGroupLeftAnchored = (group) => {
-	const rect = group?.getBoundingClientRect?.();
-	if (!rect) {
-		return false;
-	}
-	return rect.left < (window.innerWidth / 2);
-};
-
-const getNativeWindowControlGroup = () => {
-	const groups = Array.from(document.querySelectorAll(NATIVE_WINDOW_CONTROL_SELECTOR))
-		.filter((group) => !group.closest(`#${RNP_VIEW_ID}`) && isVisibleElement(group))
-		.map((group) => ({
-			group,
-			buttons: getNativeWindowControlButtons(group),
-		}))
-		.filter(({ buttons }) => buttons.length >= 2)
-		.sort((first, second) => {
-			const firstRect = first.group.getBoundingClientRect();
-			const secondRect = second.group.getBoundingClientRect();
-			if (Math.abs(firstRect.top - secondRect.top) > 2) {
-				return firstRect.top - secondRect.top;
-			}
-			if (first.buttons.length !== second.buttons.length) {
-				return Math.abs(first.buttons.length - 3) - Math.abs(second.buttons.length - 3);
-			}
-			return secondRect.right - firstRect.right;
-		});
-	return groups[0]?.group ?? null;
-};
-
-const getInteractiveWindowControlAncestor = (candidate, group) => {
-	for (let element = candidate; element && element !== group; element = element.parentElement) {
-		if (element.matches?.(INTERACTIVE_WINDOW_CONTROL_SELECTOR)) {
-			return element;
-		}
-	}
-	return null;
-};
-
-const getNativeWindowControlButtons = (group = getNativeWindowControlGroup()) => {
-	if (!group) {
-		return [];
-	}
-
-	const uniqueTargets = new Set();
-	const candidates = [
-		...Array.from(group.querySelectorAll(INTERACTIVE_WINDOW_CONTROL_SELECTOR)),
-		...Array.from(group.children).filter((child) => child instanceof HTMLElement),
-	];
-	for (const candidate of candidates) {
-		const resolvedTarget = getInteractiveWindowControlAncestor(candidate, group) ?? candidate;
-		if (resolvedTarget instanceof HTMLElement && isVisibleElement(resolvedTarget)) {
-			uniqueTargets.add(resolvedTarget);
-		}
-	}
-
-	return sortElementsByPosition(Array.from(uniqueTargets));
-};
-
-const getPrimaryWindowControlButtons = (group = getNativeWindowControlGroup(), buttons = getNativeWindowControlButtons(group)) => {
-	if (buttons.length <= 3) {
-		return buttons;
-	}
-
-	const orderedButtons = sortElementsByPosition(buttons);
-
-	return isWindowControlGroupLeftAnchored(group)
-		? orderedButtons.slice(0, 3)
-		: orderedButtons.slice(-3);
-};
-
-const getWindowControlSlotPoint = (group, action) => {
-	const rect = group?.getBoundingClientRect?.();
-	if (!rect) {
-		return null;
-	}
-
-	const isLeftAnchored = isWindowControlGroupLeftAnchored(group);
-	const order = isLeftAnchored
-		? ['close', 'minimize', 'maximize']
-		: ['minimize', 'maximize', 'close'];
-	const index = Math.max(order.indexOf(action), 0);
-	return {
-		clientX: rect.left + (rect.width * ((index * 2) + 1)) / (order.length * 2),
-		clientY: rect.top + (rect.height / 2),
-	};
-};
-
-const getNativeWindowControlButton = (action) => {
-	const group = getNativeWindowControlGroup();
-	const buttons = getNativeWindowControlButtons(group);
-	if (buttons.length === 0) {
-		return null;
-	}
-
-	const labelledButton = buttons.find((button) => WINDOW_CONTROL_LABEL_PATTERNS[action]?.test(getElementDescriptor(button)));
-	if (labelledButton) {
-		return labelledButton;
-	}
-
-	const primaryButtons = getPrimaryWindowControlButtons(group, buttons);
-	if (primaryButtons.length >= 3) {
-		const orderedButtons = [...primaryButtons].sort((first, second) => {
-			const firstRect = first.getBoundingClientRect();
-			const secondRect = second.getBoundingClientRect();
-			return firstRect.left - secondRect.left;
-		});
-		if (isWindowControlGroupLeftAnchored(group)) {
-			switch (action) {
-				case 'close':
-					return orderedButtons[0] ?? null;
-				case 'minimize':
-					return orderedButtons[1] ?? orderedButtons[0] ?? null;
-				case 'maximize':
-					return orderedButtons[2] ?? orderedButtons[orderedButtons.length - 1] ?? null;
-				default:
-					break;
-			}
-		} else {
-			switch (action) {
-				case 'minimize':
-					return orderedButtons[0] ?? null;
-				case 'maximize':
-					return orderedButtons[1] ?? orderedButtons[0] ?? null;
-				case 'close':
-					return orderedButtons[orderedButtons.length - 1] ?? null;
-				default:
-					break;
-			}
-		}
-	}
-
-	if (action === 'minimize') return null;
-	const slotPoint = getWindowControlSlotPoint(group, action);
-	if (slotPoint) {
-		const nearestButton = [...buttons].sort((first, second) => {
-			const firstPoint = getElementCenterPoint(first);
-			const secondPoint = getElementCenterPoint(second);
-			const firstDistance = Math.hypot((firstPoint.clientX ?? 0) - slotPoint.clientX, (firstPoint.clientY ?? 0) - slotPoint.clientY);
-			const secondDistance = Math.hypot((secondPoint.clientX ?? 0) - slotPoint.clientX, (secondPoint.clientY ?? 0) - slotPoint.clientY);
-			return firstDistance - secondDistance;
-		})[0];
-		if (nearestButton) {
-			return nearestButton;
-		}
-	}
-
-	switch (action) {
-		case 'minimize':
-			return buttons[0] ?? null;
-		case 'maximize':
-			return buttons[Math.max(buttons.length - 2, 1)] ?? buttons[1] ?? null;
-		case 'close':
-			return buttons[buttons.length - 1] ?? null;
-		default:
-			return null;
-	}
-};
-
-const findNativeWindowControlBySelector = (selector) => (
-	Array.from(document.querySelectorAll(selector)).find((element) => !element.closest(`#${RNP_VIEW_ID}`)) ?? null
-);
-
-const triggerNativeWindowAction = (action) => {
-	if (action === 'minimize') {
-		if (minimizeWindow()) {
-			return true;
-		}
-		const nativeMinimizeButton = findNativeWindowControlBySelector(
-			'.cmd-icon-minimize, [aria-label="minimize"], [title="最小化"]'
-		) ?? getNativeWindowControlButton('minimize');
-		if (nativeMinimizeButton && typeof nativeMinimizeButton.click === 'function') {
-			nativeMinimizeButton.click();
-			return true;
-		}
-		return false;
-	}
-	if (action === 'maximize') {
-		if (maximizeWindow()) {
-			return true;
-		}
-		const nativeMaximizeButton = findNativeWindowControlBySelector(
-			'.cmd-icon-maximize, .cmd-icon-unmaximize, .cmd-icon-restore, [aria-label="maximize"], [aria-label="unmaximize"], [aria-label="restore"], [title="最大化"], [title="向下还原"], [title="还原"]'
-		) ?? getNativeWindowControlButton('maximize');
-		if (nativeMaximizeButton && typeof nativeMaximizeButton.click === 'function') {
-			nativeMaximizeButton.click();
-			return true;
-		}
-		return false;
-	}
-
-	const target = getNativeWindowControlButton(action);
-	if (target && clickDomElement(target, getElementCenterPoint(target))) {
-		return true;
-	}
-
-	const group = getNativeWindowControlGroup();
-	const slotPoint = getWindowControlSlotPoint(group, action);
-	if (group && slotPoint && clickDomElement(group, slotPoint)) {
-		return true;
-	}
-	if (action === 'close' && typeof window.close === 'function') {
-		window.close();
-		return true;
-	}
-	return false;
-};
-
-const dragRnpWindow = () => {
-	if (typeof channel?.call === 'function') {
-		channel.call('winhelper.dragWindow', () => {}, []);
-		return true;
-	}
-	if (window.legacyNativeCmder?._envAdapter?.callAdapter) {
-		window.legacyNativeCmder._envAdapter.callAdapter('winhelper.dragWindow', () => {}, []);
-		return true;
-	}
-	return false;
-};
-
-const isRnpFullScreen = () => Boolean(
-	document.fullscreenElement || document.body.classList.contains('rnp-full-screen')
-);
-
-const syncRnpWindowControlState = () => {
-	const maximizeButton = document.querySelector(`#${RNP_VIEW_ID} .rnp-window-tool-maximize`);
-	if (maximizeButton) {
-		const isMaximized = isWindowMaximized();
-		const maximizeLabel = isMaximized ? '向下还原' : '最大化';
-		maximizeButton.classList.toggle('is-active', isMaximized);
-		maximizeButton.title = maximizeLabel;
-		maximizeButton.setAttribute('aria-label', maximizeLabel);
-	}
-	const fullScreenButton = document.querySelector(`#${RNP_VIEW_ID} .rnp-window-tool-fullscreen`);
-	if (!fullScreenButton) {
-		return;
-	}
-	const isFullScreen = isRnpFullScreen();
-	fullScreenButton.classList.toggle('is-active', isFullScreen);
-	fullScreenButton.title = isFullScreen ? '退出全屏' : '全屏';
-	fullScreenButton.setAttribute('aria-label', isFullScreen ? '退出全屏' : '全屏');
-};
 
 const getNativeNowPlayingTrigger = (event) => {
 	const target = getEventTargetElement(event);
@@ -2442,7 +891,6 @@ const syncRnpPageWindowTools = (view) => {
 const createV3LyricPage = () => {
 	const existingView = document.getElementById(RNP_VIEW_ID);
 	if (existingView) {
-		existingView.querySelector('.g-singlec-hd')?.remove();
 		syncRnpPageWindowTools(existingView);
 		resetRnpEdgeRevealState(existingView, { keepTouchReveal: true });
 		return getV3LyricPage();
@@ -2578,6 +1026,7 @@ const createV3LyricPage = () => {
 	});
 	view.querySelector('.rnp-window-tool-maximize')?.addEventListener('click', (event) => {
 		suppressEventAndBlur(event);
+		pendingResizeFlipSnapshot = captureRnpLayoutSnapshot();
 		if (isRnpFullScreen()) {
 			void toggleFullScreen(false).then(() => triggerNativeWindowAction('maximize'));
 		} else {
@@ -2653,565 +1102,32 @@ const injectV3LyricPage = async () => {
 	v3LyricPageButtonObserver.observe(document.body, { childList: true, subtree: true });
 };
 
-const addOrRemoveGlobalClassByOption = (className, optionValue) => {
-	document.body.classList.toggle(className, Boolean(optionValue));
-}
-
-let shouldSettingMenuReload = true;
-const addSettingsMenu = async () => {
-	if (shouldSettingMenuReload) {
-		shouldSettingMenuReload = false;
-	} else {
-		return;
-	}
-
-	const sliderEnhance = (slider) => {
-		const isMidSlider = slider.classList.contains("mid-slider");
-		slider.addEventListener("input", e => {
-			const value = e.target.value;
-			const min = e.target.min;
-			const max = e.target.max;
-			const percent = (value - min) / (max - min);
-			let bg = `linear-gradient(90deg, var(--rnp-accent-color) ${percent * 100}%, #dfe1e422 ${percent * 100}%)`;
-			if (!isMidSlider) e.target.style.background = bg;
-
-			if (value !== e.target.getAttribute("default")) {
-				e.target.parentElement.classList.add("changed");
-			} else {
-				e.target.parentElement.classList.remove("changed");
-			}
-		});
-		if (slider.parentElement.querySelector(".rnp-slider-reset")) {
-			slider.parentElement.querySelector(".rnp-slider-reset").addEventListener("click", e => {
-				const slider = e.target.parentElement.parentElement.querySelector(".rnp-slider");
-				slider.value = slider.getAttribute("default");
-				slider.dispatchEvent(new Event("input"));
-				slider.dispatchEvent(new Event("change"));
-			});
-		}
-		slider.dispatchEvent(new Event("input"));
-	}
-	const bindCheckboxToClass = (checkbox, className, defaultValue = false, callback = () => {}) => {
-		checkbox.checked = getSetting(checkbox.id, defaultValue);
-		checkbox.addEventListener("change", e => {
-			shouldSettingMenuReload = true;
-			setSetting(checkbox.id, e.target.checked);
-			addOrRemoveGlobalClassByOption(className, e.target.checked);
-			callback(e.target.checked);
-		});
-		addOrRemoveGlobalClassByOption(className, checkbox.checked);
-		callback(checkbox.checked);
-	}
-	const bindCheckboxToFunction = (checkbox, func, defaultValue = false) => {
-		checkbox.checked = getSetting(checkbox.id, defaultValue);
-		checkbox.addEventListener("change", e => {
-			shouldSettingMenuReload = true;
-			setSetting(checkbox.id, e.target.checked);
-			func(e.target.checked);
-		});
-		func(checkbox.checked);
-	}
-	const bindSlider = (slider, { variable = null, func = null, defaultValue = 0, event = 'input', mapping = (x) => x, addClassWhenAdjusting = '' } = {}) => {
-		slider.value = getSetting(slider.id, defaultValue);
-		slider.dispatchEvent(new Event("input"));
-		const applyValue = (value) => {
-			const mapped = mapping(value);
-			if (variable) document.body.style.setProperty(variable, mapped);
-			if (func) func(mapped);
-		};
-		slider.addEventListener(event, e => {
-			applyValue(e.target.value);
-		});
-		slider.addEventListener("change", e => {
-			shouldSettingMenuReload = true;
-			setSetting(slider.id, e.target.value);
-		});
-		if (addClassWhenAdjusting) {
-			slider.addEventListener("mousedown", e => {
-				document.body.classList.add(addClassWhenAdjusting);
-			});
-			slider.addEventListener("mouseup", e => {
-				document.body.classList.remove(addClassWhenAdjusting);
-			});
-			slider.addEventListener('pointerdown', () => {
-				document.body.classList.add(addClassWhenAdjusting);
-			});
-			const finishTouchAdjusting = () => {
-				document.body.classList.remove(addClassWhenAdjusting);
-			};
-			slider.addEventListener('pointerup', finishTouchAdjusting);
-			slider.addEventListener('pointercancel', finishTouchAdjusting);
-			slider.addEventListener('lostpointercapture', finishTouchAdjusting);
-		}
-		applyValue(slider.value);
-		sliderEnhance(slider);
-	}
-	const bindSliderToCSSVariable = (slider, variable, defaultValue = 0, event = 'input', mapping = (x) => x, addClassWhenAdjusting = '') => {
-		bindSlider(slider, { variable, defaultValue, event, mapping, addClassWhenAdjusting });
-	}
-	const bindSliderToFunction = (slider, func, defaultValue = 0, event = 'input', mapping = (x) => x, addClassWhenAdjusting = '') => {
-		bindSlider(slider, { func, defaultValue, event, mapping, addClassWhenAdjusting });
-	}
-	const bindSelectGroupToClasses = (selectGroup, defaultValue, mapping = (x) => { return x }, callback = (x) => {}) => {
-		const buttons = selectGroup.querySelectorAll(".rnp-select-group-btn");
-		buttons.forEach(button => {
-			button.addEventListener("click", e => {
-				const value = e.target.getAttribute("value");
-				buttons.forEach(button => {
-					button.classList.remove("selected");
-					document.body.classList.remove(mapping(button.getAttribute("value")));
-				});
-				e.target.classList.add("selected");
-				document.body.classList.add(mapping(value));
-				shouldSettingMenuReload = true;
-				setSetting(selectGroup.id, value);
-				callback(value);
-			});
-		});
-		const value = getSetting(selectGroup.id, defaultValue);
-		buttons.forEach(button => {
-			if (button.getAttribute("value") === value) {
-				button.classList.add("selected");
-				document.body.classList.add(mapping(value));
-			} else {
-				button.classList.remove("selected");
-				document.body.classList.remove(mapping(button.getAttribute("value")));
-			}
-		});
-		callback(value);
-	}
-	const getOptionDom = (selector) => document.querySelector(selector);
-
-
-	const initSettings = () => {
-		// 外观
-		const exclusiveModes = getOptionDom('#exclusive-modes');
-		const centerLyric = getOptionDom('#center-lyric');
-		const autoHideMiniSongInfo = getOptionDom('#auto-hide-mini-song-info');
-		const colorScheme = getOptionDom('#color-scheme');
-		const accentColorVariant = getOptionDom('#accent-color-variant');
-		const textShadow = getOptionDom('#text-shadow');
-		const textGlow = getOptionDom('#text-glow');
-		const enableProgressbarPreview = getOptionDom('#enable-progressbar-preview');
-		const hidePlayerControls = getOptionDom('#hide-player-controls');
-		bindSelectGroupToClasses(exclusiveModes, 'none', (x) => x === 'all' ? 'no-exclusive-mode' : x, () => {
-			window.dispatchEvent(new Event('recalc-lyrics'));
-			recalculateTitleSize();
-		});
-		bindCheckboxToClass(centerLyric, 'center-lyric', false);
-		bindCheckboxToClass(autoHideMiniSongInfo, 'auto-hide-mini-song-info', true);
-		bindSelectGroupToClasses(colorScheme, 'auto', (x) => `rnp-${x}`);
-		bindSelectGroupToClasses(accentColorVariant, 'primary', (x) => `accent-color-${x}`, (x) => {
-			if (x == 'off') document.body.classList.remove('enable-accent-color');
-			else document.body.classList.add('enable-accent-color');
-			window.accentColorVariant = (x == 'off') ? 'primary' : x;
-			recalcAccentColor();
-		});
-		bindCheckboxToClass(textShadow, 'rnp-shadow', false, (x) => {
-			if (x) {
-				textGlow.checked = false;
-				textGlow.dispatchEvent(new Event('change'));
-			}
-		});
-		bindCheckboxToClass(textGlow, 'rnp-text-glow', false, (x) => {
-			if (x) {
-				textShadow.checked = false;
-				textShadow.dispatchEvent(new Event('change'));
-			}
-		});
-		bindCheckboxToClass(enableProgressbarPreview, 'enable-progressbar-preview', true);
-		bindCheckboxToClass(hidePlayerControls, 'hide-player-controls', false, () => {
-			recalculateTitleSize(true);
-			applyV3LyricPageAlignment();
-		});
-
-
-		// 封面
-		const horizontalAlign = getOptionDom('#horizontal-align');
-		const verticalAlign = getOptionDom('#vertical-align');
-		const rectangleCover = getOptionDom('#rectangle-cover');
-		const albumSize = getOptionDom('#album-size');
-		const coverBlurryShadow = getOptionDom('#cover-blurry-shadow');
-		bindSelectGroupToClasses(horizontalAlign, 'left', (x) => { return `horizontal-align-${x}` }, () => {
-			recalculateTitleSize();
-			scheduleV3LyricPageInfoUpdate();
-		});
-		bindSelectGroupToClasses(verticalAlign, 'bottom', (x) => { return `vertical-align-${x}` }, () => {
-			recalculateTitleSize();
-			scheduleV3LyricPageInfoUpdate();
-		});
-		bindCheckboxToClass(rectangleCover, 'rectangle-cover', true);
-		bindSliderToFunction(albumSize, (x) => {
-			window.albumSize = resolveAlbumImageSize(x);
-			document.querySelectorAll('.n-single .cdimg img').forEach((img) => {
-				if (!img?.src) return;
-				const newSrc = applyAlbumImageSize(img.src, window.albumSize);
-				if (img.src !== newSrc) {
-					img.src = newSrc;
-				}
-			});
-			scheduleV3LyricPageInfoUpdate();
-		}, 200, 'input');
-		bindCheckboxToClass(coverBlurryShadow, 'cover-blurry-shadow', true, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-cover-shadow-type', { detail: { type: x ? 'colorful' : 'black' } }));
-		});
-
-		// 背景
-		const backgroundType = getOptionDom('#background-type');
-		const bgBlur = getOptionDom('#bg-blur');
-		const bgDim = getOptionDom('#bg-dim');
-		const bgDimForGradientBg = getOptionDom('#bg-dim-for-gradient-bg');
-		const bgDimForFluidBg = getOptionDom('#bg-dim-for-fluid-bg');
-		const bgBlurForNoneBgMask = getOptionDom('#bg-blur-for-none-bg-mask');
-		const bgDimForNoneBgMask = getOptionDom('#bg-dim-for-none-bg-mask');
-		const gradientBgDynamic = getOptionDom('#gradient-bg-dynamic');
-		const staticFluid = getOptionDom('#static-fluid');
-		bindSelectGroupToClasses(backgroundType, 'blur', (x) => `rnp-bg-${x}`, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-background-type', { detail: { type: x } }));
-		});
-		bindSliderToCSSVariable(bgBlur, '--bg-blur', 90, 'change', (x) => { return `${x}px` });
-		bindSliderToCSSVariable(bgDim, '--bg-dim', 55, 'change', (x) => { return x / 100 });
-		bindSliderToCSSVariable(bgDimForGradientBg, '--bg-dim-for-gradient-bg', 45, 'change', (x) => { return x / 100 });
-		bindSliderToCSSVariable(bgDimForFluidBg, '--bg-dim-for-fluid-bg', 30, 'change', (x) => { return x / 100 });
-		bindSliderToCSSVariable(bgBlurForNoneBgMask, '--bg-blur-for-none-bg-mask', 0, 'change', (x) => { return `${x}px` });
-		bindSliderToCSSVariable(bgDimForNoneBgMask, '--bg-dim-for-none-bg-mask', 0, 'change', (x) => { return x / 100 });
-		bindCheckboxToClass(gradientBgDynamic, 'gradient-bg-dynamic', true);
-		bindCheckboxToClass(staticFluid, 'static-fluid', false, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-static-fluid', { detail: x }));
-		});
-
-		// 歌词
-		const originalLyricBold = getOptionDom('#original-lyric-bold');
-		const lyricFontSize = getOptionDom('#lyric-font-size');
-		const lyricFontSizeAdaptive = getOptionDom('#lyric-font-size-adaptive');
-		const lyricFontSizeAdaptiveScale = getOptionDom('#lyric-font-size-adaptive-scale');
-		const lyricRomajiSizeEm = getOptionDom('#lyric-romaji-size-em');
-		const lyricTranslationSizeEm = getOptionDom('#lyric-translation-size-em');
-		const lyricFade = getOptionDom('#lyric-fade');
-		const lyricZoom = getOptionDom('#lyric-zoom');
-		const lyricBlur = getOptionDom('#lyric-blur');
-		const lyricRotate = getOptionDom('#lyric-rotate');
-		const rotateCurvature = getOptionDom('#rotate-curvature');
-		const karaokeAnimation = getOptionDom('#karaoke-animation');
-		const currentLyricAlignmentPercentage = getOptionDom('#current-lyric-alignment-percentage');
-		const lyricStagger = getOptionDom('#lyric-stagger');
-		const lyricAnimationTiming = getOptionDom('#lyric-animation-timing');
-		const lyricGlow = getOptionDom('#lyric-glow');
-		const lyricContributorsDisplay = getOptionDom('#lyric-contributors-display');
-		
-
-		bindCheckboxToClass(originalLyricBold, 'original-lyric-bold', true);
-
-		bindSliderToFunction(lyricFontSize, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size', { detail: x }));
-		}, 32, 'change');
-		bindCheckboxToFunction(lyricFontSizeAdaptive, (x) => {
-			lyricFontSize.disabled = x;
-			lyricFontSize.parentElement.classList.toggle('disabled', x);
-			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size-adaptive', { detail: x }));
-		}, false);
-		bindSliderToFunction(lyricFontSizeAdaptiveScale, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size-adaptive-scale', { detail: x }));
-		}, 100, 'input');
-		bindSliderToFunction(lyricRomajiSizeEm, (x) => {
-			document.body.style.setProperty('--lyric-romaji-size-em', `${x}em`);
-			window.dispatchEvent(new Event('recalc-lyrics'));
-		}, 0.6, 'change');
-		bindSliderToFunction(lyricTranslationSizeEm, (x) => {
-			document.body.style.setProperty('--lyric-translation-size-em', `${x}em`);
-			window.dispatchEvent(new Event('recalc-lyrics'));
-		}, 1.0, 'change');
-
-		bindCheckboxToFunction(lyricZoom, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-zoom', { detail: x }));
-		}, false);
-		bindCheckboxToFunction(lyricFade, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-fade', { detail: x }));
-		}, false);
-		bindCheckboxToFunction(lyricBlur, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-blur', { detail: x }));
-		}, false);
-		bindCheckboxToClass(lyricRotate, 'lyric-rotate', false, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-rotate', { detail: x }));
-		});
-		bindSliderToFunction(rotateCurvature, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-rotate-curvature', { detail: x }));
-		}, 25, 'change');
-		bindSelectGroupToClasses(karaokeAnimation, 'float', (x) => `rnp-karaoke-animation-${x}`, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-karaoke-animation', { detail: x }));
-		});
-		bindSelectGroupToClasses(currentLyricAlignmentPercentage, '50', (x) => `rnp-current-lyric-alignment-${x}`, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-current-lyric-alignment-percentage', { detail: parseInt(x) }));
-		});
-		bindCheckboxToFunction(lyricStagger, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-stagger', { detail: x }));
-		}, true);
-		bindSelectGroupToClasses(lyricAnimationTiming, 'smooth', (x) => `rnp-lyric-animation-timing-${x}`);
-		bindCheckboxToFunction(lyricGlow, (x) => {
-			document.dispatchEvent(new CustomEvent('rnp-lyric-glow', { detail: x }));
-		}, true);
-		bindSelectGroupToClasses(lyricContributorsDisplay, 'hover', (x) => `rnp-lyric-contributors-${x}`);
-
-		const lyricOffsetSlider = getOptionDom('#rnp-lyric-offset-slider');
-		const lyricOffsetAdd = getOptionDom('#rnp-lyric-offset-add');
-		const lyricOffsetSub = getOptionDom('#rnp-lyric-offset-sub');
-		const lyricOffsetReset = getOptionDom('#rnp-lyric-offset-reset');
-		const lyricOffsetNumber = getOptionDom('#rnp-lyric-offset-number');
-		const lyricOffsetTip = getOptionDom('#rnp-lyric-offset-tip');
-		bindSliderToFunction(lyricOffsetSlider, (ms) => {
-			ms = parseInt(ms);
-			document.dispatchEvent(new CustomEvent('rnp-global-offset', { detail: ms }));
-			lyricOffsetNumber.innerHTML = `${['-', '', '+'][Math.sign(ms) + 1]}${(Math.abs(ms) / 1000).toFixed(1).replace(/\.0$/, '')}s`;
-			if (ms === 0) lyricOffsetTip.innerHTML = '未设置';
-			else lyricOffsetTip.innerHTML = (ms > 0 ? '歌词提前' : '歌词滞后');
-			if (ms === 0) lyricOffsetReset.classList.remove('active');
-			else lyricOffsetReset.classList.add('active');
-			shouldSettingMenuReload = true;
-			setSetting('lyric-offset', ms);
-		}, parseInt(getSetting('lyric-offset', 0)), 'change');
-
-		const setLyricOffsetValue = (ms) => {
-			lyricOffsetSlider.value = ms;
-			lyricOffsetSlider.dispatchEvent(new Event('input'));
-			lyricOffsetSlider.dispatchEvent(new Event('change'));
-		};
-		lyricOffsetAdd.addEventListener('click', () => {
-			setLyricOffsetValue(parseInt(getSetting('lyric-offset', 0)) + 100);
-		});
-		lyricOffsetSub.addEventListener('click', () => {
-			setLyricOffsetValue(parseInt(getSetting('lyric-offset', 0)) - 100);
-		});
-		lyricOffsetReset.addEventListener('click', () => {
-			setLyricOffsetValue(0);
-		});
-
-		// 字体
-		const customFont = getOptionDom('#custom-font');
-		bindCheckboxToClass(customFont, 'rnp-custom-font', false);
-		const customFontSectionContainer = getOptionDom('#rnp-custom-font-section');
-		const containerRoot = createRoot(customFontSectionContainer);
-		containerRoot.render(<FontSettings />);
-
-		// 实验性选项
-		const fluidMaxFramerate = getOptionDom('#fluid-max-framerate');
-		const fluidBlur = getOptionDom('#fluid-blur');
-		const presentationMode = getOptionDom('#presentation-mode');
-		bindSliderToFunction(fluidMaxFramerate, (x) => {
-			x = parseInt(x);
-			const arr = ['5', '10', '30', '60', 'inf'];
-			for (let i = 0; i <= 4; i++) {
-				document.body.classList.remove(`rnp-fluid-max-framerate-${arr[i]}`);
-			}
-			document.body.classList.add(`rnp-fluid-max-framerate-${arr[x]}`);
-		}, getSetting('fluid-max-framerate', 5), 'change');
-		bindSliderToCSSVariable(fluidBlur, '--fluid-blur', 6, 'change', (x) => `${parseInt(Math.pow(2, x))}px`);
-		presentationMode.addEventListener("change", e => {
-			addOrRemoveGlobalClassByOption('presentation-mode', e.target.checked);
-		});
-
-		// 杂项
-		const songAliasDisplayMode = getOptionDom('#song-alias-display-mode');
-		const preferLineLyrics = getOptionDom('#prefer-line-lyrics');
-		bindCheckboxToClass(preferLineLyrics, 'prefer-line-lyrics', false);
-		preferLineLyrics.addEventListener('change', () => {
-			document.dispatchEvent(new Event('rnp-lyric-format-changed'));
-		});
-		bindCheckboxToClass(getOptionDom('#cover-only'), 'cover-only', false);
-		const hideSongAliasName = getOptionDom('#hide-song-alias-name');
-		bindSelectGroupToClasses(
-			songAliasDisplayMode,
-			'alias-first',
-			(x) => `rnp-song-alias-display-${x}`,
-			() => scheduleV3LyricPageInfoUpdate()
-		);
-		bindCheckboxToClass(hideSongAliasName, 'hide-song-alias-name', false);
-
-		// 关于
-		const versionNumber = getOptionDom('#rnp-version-number');
-		if (versionNumber) {
-			versionNumber.textContent = PLUGIN_VERSION || 'Unknown';
-		}
-		const openWhatsNew = getOptionDom('#open-whats-new');
-		openWhatsNew.addEventListener('click', () => {
-			whatsNew(true);
-		});
-	}
-	const initTabs = (menu) => {
-		const tabs = menu.querySelectorAll('.rnp-settings-menu-tabs .rnp-settings-menu-tab');
-		const container = menu.querySelector('.rnp-settings-menu-inner');
-		const sections = container.querySelectorAll('.rnp-group');
-		let active = container.querySelector('.rnp-group.active')?.dataset?.tab ?? 'appearance';
-		const setActive = (name) => {
-			if (name === active) return;
-			active = name;
-			tabs.forEach((x) => {
-				if (x.dataset.tab === name) x.classList.add('active');
-				else x.classList.remove('active');
-			});			
-		};
-		tabs.forEach((x) => {
-			x.addEventListener('click', () => {
-				const top = container.querySelector(`.rnp-group[data-tab="${x.dataset.tab}"]`).offsetTop + 5;
-				container.scrollTo({ top, behavior: 'smooth' });
-			});
-		});
-		container.addEventListener('scroll', () => {
-			const top = container.scrollTop;
-			if (top + container.clientHeight >= container.scrollHeight) {
-				setActive(sections[sections.length - 1].dataset.tab);
-				return;
-			}
-			let name = active;
-			sections.forEach((x) => {
-				if (x.offsetTop <= top) name = x.dataset.tab;
-			});
-			setActive(name);
-		});
-		const settingsInput = menu.querySelector('input.rnp-settings');
-		settingsInput?.addEventListener('click', () => {
-			container.dispatchEvent(new Event('scroll'));
-			syncRnpSettingsState();
-		});
-		settingsInput?.addEventListener('change', () => {
-			syncRnpSettingsState();
-		});
-	};
-
-
-
-	const settingsMenu = document.createElement('div');
-	settingsMenu.id = 'settings-menu';
-	settingsMenu.innerHTML = settingsMenuHTML;
-
-	if (document.querySelector(`#${settingsMenu.id}`)) {
-		document.querySelector(`#${settingsMenu.id}`).remove();
-	}
-
-	getV3LyricPage()?.appendChild(settingsMenu);
-	initSettings();
-	initTabs(settingsMenu);
-	hijackFailureNoticeCheck();
-};
-
-const applyFullScreenState = (active) => {
-	document.documentElement.classList.toggle('rnp-full-screen', active);
-	document.body.classList.toggle('rnp-full-screen', active);
-	if (loadedPlugins['RoundCornerNCM']) {
-		betterncm.app.setRoundedCorner(!active);
-	}
-	document.querySelector('.rnp-full-screen-button')?.setAttribute('title', active ? '退出全屏' : '全屏');
-	syncRnpWindowControlState();
-};
-
-const callNativeWinHelper = (method, args = [], timeout = 400) => new Promise((resolve) => {
-	if (typeof channel === 'undefined' || typeof channel?.call !== 'function') {
-		resolve({ ok: false });
-		return;
-	}
-	let settled = false;
-	const finish = (result) => {
-		if (!settled) {
-			settled = true;
-			resolve(result);
-		}
-	};
-	const timer = window.setTimeout(() => finish({ ok: false }), timeout);
-	try {
-		channel.call(method, (value) => {
-			window.clearTimeout(timer);
-			finish({ ok: true, value });
-		}, args);
-	} catch {
-		window.clearTimeout(timer);
-		finish({ ok: false });
-	}
+const { addSettingsMenu } = createSettingsMenuController({
+	pluginVersion: PLUGIN_VERSION,
+	rnpPageOpenClass: RNP_PAGE_OPEN_CLASS,
+	getV3LyricPage,
+	syncRnpSettingsState,
+	recalculateTitleSize,
+	applyV3LyricPageAlignment,
+	updateV3LyricPageInfo,
+	scheduleV3LyricPageInfoUpdate,
 });
 
-const toggleFullScreen = async (force = null) => {
-	try {
-		const nativeState = await callNativeWinHelper('winhelper.isWindowFullScreen');
-		if (nativeState.ok && typeof nativeState.value === 'boolean') {
-			const current = nativeState.value;
-			const target = force === null ? !current : Boolean(force);
-			if (target !== current) {
-				await callNativeWinHelper('winhelper.setWindowFullScreen', [target]);
-			}
-			applyFullScreenState(target);
-			return;
-		}
-		if (!document.fullscreenElement && force !== false) {
-			await document.documentElement.requestFullscreen();
-		} else if (document.fullscreenElement && force !== true) {
-			await document.exitFullscreen();
-		}
-	} catch (error) {
-		console.warn('Failed to toggle fullscreen', error);
-	}
-};
-
-document.addEventListener('keydown', (event) => {
-	if (event.key === 'Escape' && document.body.classList.contains('rnp-full-screen')) {
-		void toggleFullScreen(false);
-	}
+configureNativeBridge({
+	rnpViewId: RNP_VIEW_ID,
+	onCloseRnpLyricPage: closeRnpLyricPage,
+	isRnpPageOpen: () => document.body.classList.contains(RNP_PAGE_OPEN_CLASS),
 });
 
-const addFullScreenButton = () => {
-	const fullScreenButton = document.createElement('div');
-	fullScreenButton.classList.add('rnp-full-screen-button');
-	fullScreenButton.title = '全屏';
-	fullScreenButton.addEventListener('click', () => toggleFullScreen());
-	document.body.appendChild(fullScreenButton); 
-	//Full Screen Clock
-	const fullScreenClock = document.createElement('div');
-	fullScreenClock.classList.add('rnp-full-screen-clock');
-	const updateClock = () => {
-		if (document.hidden || !document.body.classList.contains('rnp-full-screen')) {
-			return;
-		}
-		const currentTime = new Date();
-		const hours = String(currentTime.getHours()).padStart(2, '0');
-		const minutes = String(currentTime.getMinutes()).padStart(2, '0');
-		const nextText = `${hours}:${minutes}`;
-		if (fullScreenClock.textContent !== nextText) {
-			fullScreenClock.textContent = nextText;
-		}
-	};
-	updateClock();
-	setInterval(updateClock, 5000);
-	document.body.appendChild(fullScreenClock);
-};
-
-document.addEventListener('fullscreenchange', () => {
-	const active = document.fullscreenElement === document.documentElement;
-	if (!document.body.classList.contains('rnp-full-screen') &&
-		!(active && document.body.classList.contains('mq-playing'))) return;
-	applyFullScreenState(active);
-});
-
-new MutationObserver(() => {
-	if (!document.body.classList.contains('mq-playing') && document.body.classList.contains('rnp-full-screen')) {
-		toggleFullScreen(false);
-	}
-}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-
-// intercept src setter of HTMLImageElement
-const _src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-Object.defineProperty(HTMLImageElement.prototype, 'src', {
-	get: function() {
-		return _src.get.call(this);
+configureWindowControls({
+	rnpViewId: RNP_VIEW_ID,
+	rnpPageOpenClass: RNP_PAGE_OPEN_CLASS,
+	onBeforeResize: () => {
+		pendingResizeFlipSnapshot = captureRnpLayoutSnapshot();
 	},
-	set: function(src) {
-		let element = this;
-		if (element.classList.contains('j-flag')) {
-			if (!window.albumSize) {
-				window.albumSize = 210;
-			}
-			src = applyAlbumImageSize(src, window.albumSize);
-		}
-		return _src.set.call(this, src);
-	}
 });
 
+bindWindowKeyboardShortcuts();
 
 plugin.onLoad(async (p) => {
 	compatibilityWizard();
@@ -3349,7 +1265,7 @@ plugin.onLoad(async (p) => {
 			);
 
 			addSettingsMenu();
-			addFullScreenButton();
+			addFullScreenClock();
 			updateCDImage();
 			scheduleV3LyricPageInfoUpdate();
 			whatsNew();
@@ -3370,6 +1286,24 @@ plugin.onLoad(async (p) => {
 		await v3LyricPagePatchPromise;
 		return getV3LyricPage();
 	};
+
+	// Pre-warm the hidden lyric page skeleton during browser idle time so the first open stays smooth.
+	const scheduleIdlePrewarm = () => {
+		const runPrewarm = () => {
+			if (document.hidden || document.getElementById(RNP_VIEW_ID)) {
+				return;
+			}
+			void ensureV3LyricPagePatched().catch((error) => {
+				console.debug('Failed to pre-warm V3 lyric page', error);
+			});
+		};
+		if (typeof window.requestIdleCallback === 'function') {
+			window.requestIdleCallback(runPrewarm, { timeout: 3000 });
+		} else {
+			window.setTimeout(runPrewarm, 1500);
+		}
+	};
+	scheduleIdlePrewarm();
 
 	syncV3LyricPageState();
 	let openRecalcTimerIds = [];
@@ -3400,26 +1334,13 @@ plugin.onLoad(async (p) => {
 		syncV3LyricPageState();
 	});
 
-	// Fix incomptibility with light theme
-	const lightThemeFixStyle = document.createElement('link');
-	lightThemeFixStyle.rel = 'stylesheet';
-	document.head.appendChild(lightThemeFixStyle);
+	// Sync fullscreen exit and open recalculation when lyric page open state changes
+	let previousHasClass = document.body.classList.contains(RNP_PAGE_OPEN_CLASS);
 	new MutationObserver(() => {
-		if (document.body.classList.contains('mq-playing')) {
-			if (lightThemeFixStyle.href !== 'orpheus://orpheus/style/res/less/default/css/skin.ls.css') {
-				lightThemeFixStyle.href = 'orpheus://orpheus/style/res/less/default/css/skin.ls.css';
-			}
-		} else {
-			if (lightThemeFixStyle.href !== '') {
-				lightThemeFixStyle.href = '';
-			}
+		const hasClass = document.body.classList.contains(RNP_PAGE_OPEN_CLASS);
+		if (!hasClass && document.body.classList.contains('rnp-full-screen')) {
+			toggleFullScreen(false);
 		}
-	}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-
-
-	let previousHasClass = document.body.classList.contains('mq-playing');
-	new MutationObserver(() => {
-		const hasClass = document.body.classList.contains('mq-playing');
 		if (hasClass !== previousHasClass) {
 			previousHasClass = hasClass;
 			if (hasClass) {
@@ -3442,38 +1363,81 @@ plugin.onLoad(async (p) => {
 	systemDarkmodeMedia.addEventListener('change', () => { toggleSystemDarkmodeClass(systemDarkmodeMedia); });
 	toggleSystemDarkmodeClass(systemDarkmodeMedia);
 
-	// Idle detection
+	// Idle detection (only active while lyric page is open)
 	const IdleThreshold = 1.5 * 1000;
+	const IdleResetThrottleMs = 200;
 	let idleTimer = null;
 	let idle = false;
 	let debounceTime = null;
 	let debounceTimer = null;
+	let lastResetAt = 0;
+	const clearIdleTimers = () => {
+		if (idleTimer) {
+			clearTimeout(idleTimer);
+			idleTimer = null;
+		}
+		if (debounceTimer) {
+			clearTimeout(debounceTimer);
+			debounceTimer = null;
+		}
+	};
+	const isPageOpenForIdle = () => !document.hidden && document.body.classList.contains(RNP_PAGE_OPEN_CLASS);
 	const resetIdleTimer = () => {
+		if (!isPageOpenForIdle()) return;
 		if (idleTimer) clearTimeout(idleTimer);
+		lastResetAt = Date.now();
 		idleTimer = setTimeout(() => {
+			idleTimer = null;
+			if (!isPageOpenForIdle()) return;
 			idle = true;
 			document.body.classList.add('rnp-idle');
-			if (debounceTimer) clearTimeout(debounceTimer);
+			if (debounceTimer) {
+				clearTimeout(debounceTimer);
+				debounceTimer = null;
+			}
 		}, IdleThreshold);
-	}
+	};
 	const resetIdle = () => {
+		if (!isPageOpenForIdle()) return;
 		if (idle) {
 			idle = false;
 			document.body.classList.remove('rnp-idle');
-			debounceTime = new Date().getTime();
+			debounceTime = Date.now();
+			resetIdleTimer();
+			return;
 		}
+		if (Date.now() - lastResetAt < IdleResetThrottleMs) return;
 		resetIdleTimer();
-	}
+	};
 	const setIdle = () => {
+		if (!isPageOpenForIdle()) return;
+		if (debounceTimer) clearTimeout(debounceTimer);
 		debounceTimer = setTimeout(() => {
-			if (idleTimer) clearTimeout(idleTimer);
+			debounceTimer = null;
+			if (!isPageOpenForIdle()) return;
+			if (idleTimer) {
+				clearTimeout(idleTimer);
+				idleTimer = null;
+			}
 			idle = true;
 			document.body.classList.add('rnp-idle');
-		}, Math.max((debounceTime ?? 0) + 325 - new Date().getTime(), 0));
+		}, Math.max((debounceTime ?? 0) + 325 - Date.now(), 0));
+	};
+	window.addEventListener('rnp-lyric-page-opened', () => {
+		idle = false;
+		document.body.classList.remove('rnp-idle');
+		resetIdleTimer();
+	});
+	window.addEventListener('rnp-lyric-page-closed', () => {
+		clearIdleTimers();
+		idle = false;
+		document.body.classList.remove('rnp-idle');
+	});
+	if (isPageOpenForIdle()) {
+		resetIdleTimer();
 	}
-	resetIdleTimer();
-	document.addEventListener('mousemove', resetIdle);
-	document.addEventListener('pointerdown', resetIdle);
+	document.addEventListener('mousemove', resetIdle, { passive: true });
+	document.addEventListener('pointerdown', resetIdle, { passive: true });
 	document.addEventListener('touchmove', resetIdle, { passive: true });
 	document.addEventListener('mouseout', (e) => {
 		if (e.relatedTarget === null) {

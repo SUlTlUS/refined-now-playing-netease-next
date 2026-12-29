@@ -373,3 +373,81 @@ test('#5 #10 switching tracks rejects late lyrics and allows the line version', 
 	window.dispatchEvent(new Event('rnp-lyric-page-closed'));
 	assert.equal(onTrack, null);
 });
+
+test('computeFlipDeltas deduplicates parent/child moves and marks newly visible elements as enter', () => {
+	const { computeFlipDeltas } = load('layout-transition.js');
+	const parent = { name: 'content' };
+	const childSame = { name: 'title' };
+	const childShift = { name: 'alias' };
+	const hidden = { name: 'controls' };
+	const newlyShown = { name: 'miniInfo' };
+
+	const deltas = computeFlipDeltas([
+		{
+			el: parent,
+			parentEl: null,
+			first: { left: 100, top: 400, width: 300, height: 150 },
+			last: { left: 100, top: 500, width: 300, height: 100 },
+		},
+		{
+			el: childSame,
+			parentEl: parent,
+			first: { left: 100, top: 400, width: 300, height: 40 },
+			last: { left: 100, top: 500, width: 300, height: 40 },
+		},
+		{
+			el: childShift,
+			parentEl: parent,
+			first: { left: 100, top: 440, width: 300, height: 24 },
+			last: { left: 100, top: 560, width: 300, height: 24 },
+		},
+		{
+			el: hidden,
+			parentEl: parent,
+			first: { left: 100, top: 500, width: 300, height: 50 },
+			last: { left: 0, top: 0, width: 0, height: 0 },
+		},
+		{
+			el: newlyShown,
+			parentEl: null,
+			first: { left: 0, top: 0, width: 0, height: 0 },
+			last: { left: 20, top: 20, width: 200, height: 48 },
+		},
+	]);
+
+	assert.equal(deltas.length, 4);
+	assert.deepEqual(deltas[0], { el: parent, kind: 'move', dx: 0, dy: -100 });
+	assert.deepEqual(deltas[1], { el: childShift, kind: 'move', dx: 0, dy: -20 });
+	assert.deepEqual(deltas[2], {
+		el: hidden,
+		kind: 'exit',
+		dx: 0,
+		dy: 0,
+		rect: { left: 100, top: 500, width: 300, height: 50 },
+	});
+	assert.deepEqual(deltas[3], { el: newlyShown, kind: 'enter', dx: 0, dy: 0 });
+});
+
+test('isLightCoverPixels classifies bright and dark covers while ignoring transparent pixels', () => {
+	const { isLightCoverPixels } = load('accent-color.js', {
+		document: { createElement: () => ({ width: 0, height: 0, getContext: () => null }) },
+		require: () => ({}),
+		window: {},
+	});
+	// 2 opaque bright pixels + 2 fully transparent black pixels => light (true)
+	assert.equal(isLightCoverPixels(new Uint8ClampedArray([
+		240, 235, 250, 255,
+		220, 230, 240, 255,
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+	])), true);
+	// 2 opaque dark pixels => dark (false)
+	assert.equal(isLightCoverPixels(new Uint8ClampedArray([
+		25, 30, 45, 255,
+		40, 42, 60, 255,
+	])), false);
+	// All transparent => defaults to false (dark)
+	assert.equal(isLightCoverPixels(new Uint8ClampedArray([
+		255, 255, 255, 0,
+	])), false);
+});

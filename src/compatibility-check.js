@@ -3,7 +3,6 @@ import { compareVersions } from 'compare-versions';
 
 const useState = React.useState;
 const useEffect = React.useEffect;
-const useRef = React.useRef;
 
 function Wizard(props) {
 	const [isNCMOutdated, setIsNCMOutdated] = useState(false);
@@ -11,16 +10,16 @@ function Wizard(props) {
 	const [isGPUDisabled, setIsGPUDisabled] = useState(false);
 	const [isHijackDisabled, setIsHijackDisabled] = useState(false);
 
-	useEffect(async () => {
+	useEffect(() => {
 		try {
-			if (compareVersions(betterncm.ncm.getNCMVersion(), "3.0.0") < 0) {
+			if (compareVersions(betterncm.ncm.getNCMVersion(), "3.1.11") < 0) {
 				setIsNCMOutdated(true);
 			}
 		} catch (e) {
 		}
 	}, []);
 
-	useEffect(async () => {
+	useEffect(() => {
 		try {
 			if (
 				typeof(betterncm_native) == "undefined" ||
@@ -35,39 +34,42 @@ function Wizard(props) {
 		}
 	}, []);
 
-	useEffect(async () => {
+	useEffect(() => {
 		if (typeof(betterncm.app.readConfig) == "undefined") return;
-		try {
-			if (
-				await betterncm.app.readConfig("cc.microblock.betterncm.remove-disable-gpu") != "true" &&
-				await new Promise((resolve, reject) => {
-					channel.call(
-						"app.getLocalConfig", 
-						(GpuAccelerationEnabled) => {
-							if (!~~GpuAccelerationEnabled) {
-								resolve(true);
-							} else {
-								resolve(false);
-							}
-						}, 
-						["setting", "hardware-acceleration"]
-					);
-				})
-
-			) {
-				setIsGPUDisabled(true);
+		(async () => {
+			try {
+				if (
+					await betterncm.app.readConfig("cc.microblock.betterncm.remove-disable-gpu") != "true" &&
+					await new Promise((resolve) => {
+						channel.call(
+							"app.getLocalConfig",
+							(GpuAccelerationEnabled) => {
+								if (!~~GpuAccelerationEnabled) {
+									resolve(true);
+								} else {
+									resolve(false);
+								}
+							},
+							["setting", "hardware-acceleration"]
+						);
+					})
+				) {
+					setIsGPUDisabled(true);
+				}
+			} catch (e) {
 			}
-		} catch (e) {
-		}
+		})();
 	}, []);
 
-	useEffect(async () => {
+	useEffect(() => {
 		if (typeof(betterncm.app.readConfig) == "undefined") return;
-		try {
-			if (await betterncm.app.readConfig("cc.microblock.betterncm.cpp_side_inject_feature_disabled") == "true")
-				setIsHijackDisabled(true);
-		} catch (e) {
-		}
+		(async () => {
+			try {
+				if (await betterncm.app.readConfig("cc.microblock.betterncm.cpp_side_inject_feature_disabled") == "true")
+					setIsHijackDisabled(true);
+			} catch (e) {
+			}
+		})();
 	}, []);
 
 	useEffect(() => {
@@ -80,12 +82,12 @@ function Wizard(props) {
 
 
 	return (
-		<div class="rnp-compatibility-check">
-			<div class="rnp-compatibility-check__title">
+		<div className="rnp-compatibility-check">
+			<div className="rnp-compatibility-check__title">
 				<h2>兼容性检查</h2>
 				<h3>Refined Now Playing Next</h3>
 			</div>
-			<div class="rnp-compatibility-check__content">
+			<div className="rnp-compatibility-check__content">
 				<p>欢迎使用 Refined Now Playing Next。</p>
 				<p>在开始之前，请依照本提示检查和更正兼容性问题，否则可能会遇到渲染错误、性能降低、功能失效等问题。</p>
 				{isNCMOutdated && 
@@ -148,7 +150,7 @@ function Wizard(props) {
 						<p>Refined Now Playing Next 的某些效果依赖 GPU 渲染，如果设备 GPU 性能较差，会造成低帧率、高占用等问题。</p>
 						<p>如果已完成上述步骤，<b>但仍然出现性能问题，请尝试在播放页面右上角菜单中，检查以下选项：</b></p>
 						<ul>
-							<li><b>打开 "静态流体" 开关，这将大幅减少 GPU 占用</b></li>
+							<li><b>打开 "静态流体" 或 "节能模式" 开关，这将大幅减少 GPU 占用</b></li>
 						</ul>
 						<p>如果您仍然觉得占用过高，请避免开启以下选项（一般对性能影响不大）：</p>
 						<ul>
@@ -205,7 +207,7 @@ function Button(props) {
 	const [disabled, setDisabled] = useState(false);
 	return (
 		<button
-			class="action-button"
+			className="action-button"
 			disabled={disabled || props.disabled}
 			onClick={async () => {
 				if (disabled) return;

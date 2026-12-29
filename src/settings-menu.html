@@ -7,7 +7,6 @@
 		<div class="rnp-settings-menu-tab" data-tab="lyric">歌词</div>
 		<div class="rnp-settings-menu-tab" data-tab="font">字体</div>
 		<div class="rnp-settings-menu-tab" data-tab="misc">杂项</div>
-		<div class="rnp-settings-menu-tab" data-tab="experimental">实验</div>
 		<div class="rnp-settings-menu-tab" data-tab="about">关于</div>
 	</div>
 	<div class="rnp-settings-menu-inner">
@@ -35,6 +34,7 @@
 					<button class="rnp-select-group-btn" value="dark">暗色</button>
 					<button class="rnp-select-group-btn" value="light">亮色</button>
 					<button class="rnp-select-group-btn selected" value="auto">系统</button>
+					<button class="rnp-select-group-btn" value="song">跟随歌曲</button>
 				</div>
 			</div>
 			<div class="rnp-select-group-wrapper">
@@ -63,6 +63,11 @@
 				<input id="hide-player-controls" type="checkbox" class="rnp-checkbox">
 				<label for="hide-player-controls" class="rnp-checkbox-label">隐藏播放控件</label>
 			</div>
+			<div class="rnp-checkbox-wrapper presentation-mode-switch">
+				<input id="presentation-mode" type="checkbox" class="rnp-checkbox">
+				<label for="presentation-mode" class="rnp-checkbox-label">演示模式</label>
+			</div>
+			<span class="rnp-checkbox-note">仅保留封面、歌曲信息与歌词，退出播放页或按 Esc 自动关闭</span>
 		</div>
 
 		<div class="rnp-group" data-tab="cover">
@@ -119,6 +124,20 @@
 				<label for="static-fluid" class="rnp-checkbox-label">静态流体</label>
 			</div>
 			<span class="rnp-checkbox-note" style="--estimated-height: 15px;">减少流体背景的性能开销</span>
+			<div class="rnp-checkbox-wrapper fluid-power-save" style="--estimated-height: 20px;">
+				<input id="fluid-power-save" type="checkbox" class="rnp-checkbox">
+				<label for="fluid-power-save" class="rnp-checkbox-label">节能模式</label>
+			</div>
+			<span class="rnp-checkbox-note" style="--estimated-height: 15px;">禁用 SVG 扰动滤镜并降低模糊半径，显著降低 GPU 占用</span>
+			<div class="rnp-slider-wrapper fluid-blur with-ticks">
+				<label for="fluid-blur" class="rnp-slider-label">流体模糊度<button class="rnp-slider-reset"></button></label>
+				<input id="fluid-blur" type="range" class="rnp-slider" min="5" max="7" value="6" default="6" step="1">
+				<div class="rnp-slider-ticks">
+					<div class="rnp-slider-tick">32</div>
+					<div class="rnp-slider-tick">64</div>
+					<div class="rnp-slider-tick">128</div>
+				</div>
+			</div>
 			<div class="rnp-checkbox-wrapper gradient-bg-dynamic" style="--estimated-height: 20px;">
 				<input id="gradient-bg-dynamic" type="checkbox" class="rnp-checkbox">
 				<label for="gradient-bg-dynamic" class="rnp-checkbox-label">动态渐变</label>
@@ -278,8 +297,9 @@
 			</div>
 			<div class="rnp-checkbox-wrapper">
 				<input id="prefer-line-lyrics" type="checkbox" class="rnp-checkbox">
-				<label for="prefer-line-lyrics" class="rnp-checkbox-label">优先使用网易云逐行歌词（有逐行歌词时停用逐字版本）</label>
+				<label for="prefer-line-lyrics" class="rnp-checkbox-label">优先使用网易云逐行歌词</label>
 			</div>
+			<span class="rnp-checkbox-note">有逐行歌词时停用逐字版本</span>
 			<div class="rnp-checkbox-wrapper">
 				<input id="cover-only" type="checkbox" class="rnp-checkbox">
 				<label for="cover-only" class="rnp-checkbox-label">仅点击底栏封面打开播放页</label>
@@ -288,38 +308,6 @@
 				<input id="hide-song-alias-name" type="checkbox" class="rnp-checkbox">
 				<label for="hide-song-alias-name" class="rnp-checkbox-label">隐藏歌曲别名/译名</label>
 			</div>
-		</div>
-
-		<div class="rnp-group" data-tab="experimental">
-			<div class="rnp-group-title">实验性选项</div>
-			<span class="rnp-checkbox-note" style="padding-left: 0;">这些选项是实验性的，可能会在下一个版本移除，也可能加入正式功能。请不要过于依赖这些选项。</span>
-			<div class="rnp-slider-wrapper fluid-max-framerate with-ticks">
-				<label for="fluid-max-framerate" class="rnp-slider-label">流体帧率上限<button class="rnp-slider-reset"></button></label>
-				<input id="fluid-max-framerate" type="range" class="rnp-slider" min="0" max="4" value="4" default="4" step="1">
-				<div class="rnp-slider-ticks">
-					<div class="rnp-slider-tick">5</div>
-					<div class="rnp-slider-tick">10</div>
-					<div class="rnp-slider-tick">30</div>
-					<div class="rnp-slider-tick">60</div>
-					<div class="rnp-slider-tick">∞</div>
-				</div>
-			</div>
-			<span class="rnp-slider-note">仅在动态流体开启时生效</span>
-			<div class="rnp-slider-wrapper fluid-blur with-ticks">
-				<label for="fluid-blur" class="rnp-slider-label">流体模糊度<button class="rnp-slider-reset"></button></label>
-				<input id="fluid-blur" type="range" class="rnp-slider" min="5" max="7" value="6" default="6" step="1">
-				<div class="rnp-slider-ticks">
-					<div class="rnp-slider-tick">32</div>
-					<div class="rnp-slider-tick">64</div>
-					<div class="rnp-slider-tick">128</div>
-				</div>
-			</div>
-			<span class="rnp-slider-note">仅在流体开启时生效</span>
-			<div class="rnp-checkbox-wrapper presentation-mode-switch">
-				<input id="presentation-mode" type="checkbox" class="rnp-checkbox">
-				<label for="presentation-mode" class="rnp-checkbox-label">演示模式</label>
-			</div>
-			<span class="rnp-checkbox-note">隐藏一切多余元素</span>
 		</div>
 
 		<div class="rnp-group" data-tab="about">

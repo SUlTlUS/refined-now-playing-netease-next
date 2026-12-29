@@ -9,7 +9,6 @@ const AMLL_PLAYER_BUTTON_SELECTOR = '#btn_pc_minibar_play';
 const V3_PLAY_BUTTON_SELECTOR = 'footer > * > * > .middle > *:nth-child(1) > button:nth-child(3)';
 const V3_FAVORITE_BUTTON_SELECTOR = 'footer .left button:nth-child(1)';
 const V3_PLAY_MODE_BUTTON_SELECTOR = 'footer > * > * > .middle > *:nth-child(1) > button:nth-child(1)';
-const LEGACY_FAVORITE_BUTTON_SELECTOR = '.m-pinfo .btn.btn-love';
 const PAUSE_TEXT_PATTERN = /pause|\u6682\u505c/;
 const TRANSPORT_LABEL_PATTERNS = {
 	previous: /previous|prev|rewind|back|last|\u4e0a\u4e00\u9996|\u4e0a\u4e00\u66f2|\u4e0a\u9996|\u4e0a\u66f2/,
@@ -255,6 +254,23 @@ const normalizeVolumeValue = (value) => {
 const getCurrentVolumeFromStore = () => {
 	const playing = getNCMStore()?.getState()?.playing;
 	return normalizeVolumeValue(playing?.playingVolume);
+};
+
+export const setPlayerVolume = (volume) => {
+	const numeric = Number(volume);
+	if (!Number.isFinite(numeric)) {
+		return false;
+	}
+	const normalizedVolume = Math.max(0, Math.min(1, numeric));
+	if (typeof legacyNativeCmder !== 'undefined' && typeof legacyNativeCmder?._envAdapter?.callAdapter === 'function') {
+		legacyNativeCmder._envAdapter.callAdapter('audioplayer.setVolume', () => {}, ['', '', normalizedVolume]);
+		return true;
+	}
+	if (typeof channel !== 'undefined' && typeof channel?.call === 'function') {
+		channel.call('audioplayer.setVolume', () => {}, ['', '', normalizedVolume]);
+		return true;
+	}
+	return false;
 };
 
 export const getCurrentVolumeFromPlayer = () => {
@@ -866,7 +882,6 @@ export const getTransportButton = (action) => {
 
 export const getFavoriteButton = () => (
 	document.querySelector(V3_FAVORITE_BUTTON_SELECTOR)
-	|| document.querySelector(LEGACY_FAVORITE_BUTTON_SELECTOR)
 );
 
 export const getPlayModeButton = () => {
@@ -947,11 +962,6 @@ const getButtonBooleanState = (button) => {
 };
 
 export const isCurrentSongLiked = () => {
-	const legacyButton = document.querySelector(LEGACY_FAVORITE_BUTTON_SELECTOR);
-	if (legacyButton?.classList?.contains('loved')) {
-		return true;
-	}
-
 	const favoriteButton = getFavoriteButton();
 	const booleanState = getButtonBooleanState(favoriteButton);
 	if (booleanState !== null) {

@@ -49,7 +49,7 @@
 		}
 	}
 }
-body.rnp-light, body.rnp-auto.rnp-system-light {
+body.rnp-light, body.rnp-auto.rnp-system-light, body.rnp-song.rnp-song-light {
 	.rnp-mini-song-info {
 		.album img::after {
 			background-color: var(--rnp-accent-color-shade-2-dark);
@@ -64,10 +64,6 @@ body.lyric-only {
 	&.auto-hide-mini-song-info.rnp-idle .rnp-mini-song-info {
 		opacity: 0;
 		//transition-delay: .3s;
-	}
-	&.mq-playing-scroll .rnp-mini-song-info {
-		opacity: 0 !important;
-		//transition-delay: 0s;
 	}
 	&:not(.rnp-idle), &:not(.auto-hide-mini-song-info) {
 		.rnp-mini-song-info {

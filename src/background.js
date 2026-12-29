@@ -2,19 +2,18 @@ import './background.scss';
 import { getGradientFromPalette } from './color-utils';
 import { appendRegisterCall, getIsPlayingFromPlayStateEvent, isPlayerPlaying, removeRegisterCall } from './ncm-compat.js';
 import { useRnpLyricPageOpen } from './rnp-page-state.js';
-import { isPlaceholderCoverUrl } from './utils.js';
-import ColorThief from 'colorthief';
+import { getSetting, isPlaceholderCoverUrl } from './utils.js';
+import { extractImagePalette } from './accent-color.js';
 
 const useState = React.useState;
 const useEffect = React.useEffect;
 const useRef = React.useRef;
 
-const colorThief = new ColorThief();
-
 export function Background(props) {
 	const [type, setType] = useState(props.type ?? 'blur'); // blur, gradient, fluid , solid
 	const [url, setUrl] = useState('');
 	const [staticFluid, setStaticFluid] = useState(true);
+	const [powerSave, setPowerSave] = useState(() => Boolean(getSetting('fluid-power-save', false)));
 	const image = props.image;
 	const pageOpen = useRnpLyricPageOpen();
 
@@ -38,11 +37,14 @@ export function Background(props) {
 	useEffect(() => {
 		const onType = (e) => setType(e.detail.type ?? 'blur');
 		const onStatic = (e) => setStaticFluid(e.detail ?? false);
+		const onPowerSave = (e) => setPowerSave(Boolean(e.detail));
 		document.addEventListener('rnp-background-type', onType);
 		document.addEventListener('rnp-static-fluid', onStatic);
+		document.addEventListener('rnp-fluid-power-save', onPowerSave);
 		return () => {
 			document.removeEventListener('rnp-background-type', onType);
 			document.removeEventListener('rnp-static-fluid', onStatic);
+			document.removeEventListener('rnp-fluid-power-save', onPowerSave);
 		};
 	}, []);
 	
@@ -55,7 +57,7 @@ export function Background(props) {
 				<GradientBackground url={url} />
 			)}
 			{type === 'fluid' && (
-				<FluidBackground url={url} static={staticFluid} />
+				<FluidBackground url={url} static={staticFluid} powerSave={powerSave} />
 			)}
 			{type === 'solid' && (
 				<SolidBackground />
@@ -65,12 +67,9 @@ export function Background(props) {
 					<div className="rnp-background-none"></div>
 					<style>
 						{`
-							body.mq-playing .g-single {
+							body.rnp-lyric-page-open #rnp-view,
+							body.rnp-lyric-page-open #rnp-view .g-single {
 								background: transparent !important;
-							}
-							body.mq-playing .g-sd,
-							body.mq-playing .g-mn {
-								opacity: 0;
 							}
 						`}
 					</style>
@@ -100,7 +99,7 @@ function GradientBackground(props) {
 		const image = new Image();
 		image.crossOrigin = 'Anonymous';
 		image.onload = () => {
-			const palette = colorThief.getPalette(image);
+			const palette = extractImagePalette(image, 10);
 			setGradient(getGradientFromPalette(palette));
 		};
 		image.src = props.url;
@@ -142,6 +141,7 @@ function FluidBackground(props) {
 	const [songId, setSongId] = useState("0");
 	const pageOpen = useRnpLyricPageOpen();
 	const pageOpenRef = useRef(pageOpen);
+	const powerSaveRef = useRef(Boolean(props.powerSave));
 	const prevCanvasesRef = useRef([]);
 	const nextCanvasesRef = useRef([]);
 	const hasDrawnRef = useRef(false);
@@ -176,6 +176,10 @@ function FluidBackground(props) {
 			}
 		}, 350);
 	}, []);
+
+	useEffect(() => {
+		powerSaveRef.current = Boolean(props.powerSave);
+	}, [props.powerSave]);
 
 	useEffect(() => {
 		pageOpenRef.current = pageOpen;
@@ -369,33 +373,6 @@ function FluidBackground(props) {
 		};
 	}, [props.url, pageOpen]);
 
-	const onResize = () => {
-		const { width, height } = document.body.getBoundingClientRect();
-		const viewSize = Math.max(width, height);
-		const canvasSize = viewSize * 0.707;
-
-		const canvasList = [canvas1, canvas2, canvas3, canvas4];
-		for (let x = 0; x <= 1; x++) {
-			for (let y = 0; y <= 1; y++) {
-				const canvas = canvasList[y * 2 + x];
-				if (!canvas?.current) continue;
-				canvas.current.style.width = `${canvasSize}px`;
-				canvas.current.style.height = `${canvasSize}px`;
-				const signX = x === 0 ? -1 : 1, signY = y === 0 ? -1 : 1;
-				canvas.current.style.left = `${(width / 2 + signX * canvasSize * 0.35) - canvasSize / 2}px`;
-				canvas.current.style.top = `${(height / 2 + signY * canvasSize * 0.35) - canvasSize / 2}px`;
-			}
-		}
-	}
-
-	useEffect(() => {
-		window.addEventListener('resize', onResize);
-		onResize();
-		return () => {
-			window.removeEventListener('resize', onResize);
-		}
-	}, []);
-
 	const setDisplacementScale = React.useCallback((value) => {
 		if (!feDisplacementMap.current) return;
 		feDisplacementMap.current.setAttribute('scale', value);
@@ -411,11 +388,11 @@ function FluidBackground(props) {
 
 		const request = useRef(0);
 		useEffect(() => {
-			if (!pageOpen) return;
+			if (!pageOpen || props.powerSave) return;
 			let lastTick = 0;
 			const animate = (now) => {
 				request.current = requestAnimationFrame(animate);
-				if (!pageOpenRef.current || !playState.current) return;
+				if (!pageOpenRef.current || !playState.current || powerSaveRef.current) return;
 				if (lastTick !== 0 && now - lastTick < 33) return;
 				lastTick = now;
 				loadedPlugins.LibFrontendPlay.currentAudioAnalyser.getFloatFrequencyData(processor.current.dataArray);
@@ -432,7 +409,7 @@ function FluidBackground(props) {
 			return () => {
 				cancelAnimationFrame(request.current);
 			};
-		}, [pageOpen]);
+		}, [pageOpen, props.powerSave]);
 	}
 	// Audio-responsive background (For LibVolumeLevelProvider)
 	else if (typeof(registerAudioLevelCallback) == "function") {
@@ -440,7 +417,7 @@ function FluidBackground(props) {
 		let maxq = [], minq = [];
 		let percentage;
 		const onAudioLevelChange = (value) => {
-			if (!pageOpenRef.current || !playState.current) return;
+			if (!pageOpenRef.current || !playState.current || powerSaveRef.current) return;
 			now += 1;
 			if (now <= 100) {
 				audioLevels[now] = value;
@@ -478,13 +455,13 @@ function FluidBackground(props) {
 			setDisplacementScale(oldScale + (scale - oldScale) * 0.1);
 		}
 		useEffect(() => {
-			if (!pageOpen) return;
+			if (!pageOpen || props.powerSave) return;
 			registerAudioLevelCallback(onAudioLevelChange);
 			return () => {
 				unregisterAudioLevelCallback(onAudioLevelChange);
 				setDisplacementScale(400);
 			}
-		}, [pageOpen]);
+		}, [pageOpen, props.powerSave]);
 		useEffect(() => {
 			audioLevels = [];
 			audioLevelSum = 0;

@@ -8,8 +8,8 @@
 	left: 0;
 	top: 0;
 	overflow: hidden;
-    z-index: 0;
-	transition: left 0.3s ease, top 0.3s ease, width 0.3s ease, height 0.3s ease, border-radius 0.3s ease;
+	z-index: 0;
+	background: var(--rnp-accent-color-bg, #333);
 
 	> div {
 		position: absolute;
@@ -71,6 +71,7 @@
 		height: calc(100% + 300px);
 		left: -150px;
 		top: -150px;
+		background: var(--rnp-accent-color-bg, #333);
 		.rnp-background-fluid-backdrop {
 			position: absolute;
 			inset: 0;
@@ -84,17 +85,37 @@
 		.rnp-background-fluid-rect {
 			animation: fluid-container-rotate 150s linear infinite;
 			animation-play-state: running;
+			position: absolute;
 			width: max(100vw, 100vh);
 			height: max(100vw, 100vh);
-			top: calc(50% - 50vh);
-			left: calc(50% - 50vw);
-			position: relative;
+			top: 50%;
+			left: 50%;
+			margin-left: calc(max(100vw, 100vh) * -0.5);
+			margin-top: calc(max(100vw, 100vh) * -0.5);
 			filter: saturate(1.5) brightness(0.8) url(#fluid-filter);
 			canvas {
 				position: absolute;
+				width: 70.7%;
+				height: 70.7%;
 				animation: fluid-block-rotate 60s linear infinite;
 				animation-play-state: running;
 				opacity: 1;
+			}
+			canvas[canvasID="1"] {
+				left: -10.1%;
+				top: -10.1%;
+			}
+			canvas[canvasID="2"] {
+				left: 39.4%;
+				top: -10.1%;
+			}
+			canvas[canvasID="3"] {
+				left: -10.1%;
+				top: 39.4%;
+			}
+			canvas[canvasID="4"] {
+				left: 39.4%;
+				top: 39.4%;
 			}
 			&.paused {
 				animation-play-state: paused;
@@ -203,8 +224,25 @@ body.gradient-bg-dynamic .rnp-bg .rnp-background-gradient {
 
 
 
-body.rnp-light, body.rnp-auto.rnp-system-light {
+body.rnp-light, body.rnp-auto.rnp-system-light, body.rnp-song.rnp-song-light {
 	.rnp-background-fluid-rect {
 		filter: saturate(1.5) brightness(1.08) url(#fluid-filter) !important;
+	}
+}
+
+body.fluid-power-save {
+	.rnp-bg .rnp-background-fluid {
+		.rnp-background-fluid-rect {
+			filter: saturate(1.4) brightness(0.82);
+		}
+		&::after {
+			backdrop-filter: blur(28px) !important;
+		}
+	}
+}
+
+body.rnp-light.fluid-power-save, body.rnp-auto.rnp-system-light.fluid-power-save, body.rnp-song.rnp-song-light.fluid-power-save {
+	.rnp-bg .rnp-background-fluid .rnp-background-fluid-rect {
+		filter: saturate(1.4) brightness(1.06) !important;
 	}
 }

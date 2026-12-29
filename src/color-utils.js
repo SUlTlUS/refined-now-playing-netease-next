@@ -158,7 +158,7 @@ export const getGradientFromPalette = (palette) => {
 
 	let colors = [];
 	for (let i of ansSeq) {
-		colors.push(palette[ansSeq[i]]);
+		colors.push(palette[i]);
 	}
 	let ans = 'linear-gradient(-45deg,';
 	for (let i = 0; i < colors.length; i++) {
