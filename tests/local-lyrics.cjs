@@ -148,6 +148,7 @@ function lyricProvider({ ready = true, fetcher = async id => ({ lrc: { lyric: id
     document: { dispatchEvent: event => events.push(event) },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     parseLyric: original => [{ originalLyric: original }], cyrb53: value => value,
+    getSetting: () => false,
     getNCMStore: () => ready ? store : null, getPlayingSongId: () => state.playing.resourceTrackId,
     appendRegisterCall: () => {}, fetchLyricsBySongId: fetcher,
     setTimeout: window.setTimeout, clearTimeout: id => timeouts.delete(id),

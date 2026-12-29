@@ -32,6 +32,11 @@ export const AUDIO_QUALITY_TYPES = {
 	LOSSLESS: 'lossless',
 	HIRES: 'hires',
 	DOLBY_ATMOS: 'dolbyatmos',
+	JYEFFECT: 'jyeffect',
+	JYMASTER: 'jymaster',
+	SKY: 'sky',
+	VIVID: 'vivid',
+	CLOUD: 'cloud',
 	LOCAL: 'local',
 };
 
@@ -86,6 +91,138 @@ export const jumpToAdjacentTrack = (flag) => dispatchNCMAction({
 	},
 });
 
+export const minimizeWindow = () => dispatchNCMAction({
+	type: 'app/minimizeWindow',
+});
+
+export const isWindowMaximized = () => Boolean(getNCMStore()?.getState?.()?.app?.isMaxWindow);
+
+export const maximizeWindow = () => dispatchNCMAction({
+	type: isWindowMaximized() ? 'app/restoreWindow' : 'app/maximizeWindow',
+});
+
+const seekListeners = new Set();
+let hasWrappedSeekChannel = false;
+let hasWrappedSeekAdapter = false;
+
+const notifySeekListeners = (name, args) => {
+	if (name !== 'audioplayer.seek' || !Array.isArray(args)) {
+		return;
+	}
+	const seconds = Number(args[2]);
+	if (!Number.isFinite(seconds) || seconds < 0) {
+		return;
+	}
+	const songId = normalizeString(args[0]);
+	for (const listener of seekListeners) {
+		try {
+			listener(seconds, songId);
+		} catch (error) {
+			console.warn('Failed to handle audioplayer.seek listener', error);
+		}
+	}
+};
+
+const ensureSeekInterceptors = () => {
+	if (!hasWrappedSeekChannel && typeof channel !== 'undefined' && typeof channel?.call === 'function') {
+		hasWrappedSeekChannel = true;
+		const originalCall = channel.call;
+		channel.call = function (name, callback, args, ...rest) {
+			notifySeekListeners(name, args);
+			return originalCall.call(this, name, callback, args, ...rest);
+		};
+	}
+
+	const adapter = window.legacyNativeCmder?._envAdapter;
+	if (!hasWrappedSeekAdapter && typeof adapter?.callAdapter === 'function') {
+		hasWrappedSeekAdapter = true;
+		const originalCallAdapter = adapter.callAdapter;
+		adapter.callAdapter = function (name, callback, args, ...rest) {
+			notifySeekListeners(name, args);
+			return originalCallAdapter.call(this, name, callback, args, ...rest);
+		};
+	}
+};
+
+export const subscribeSeek = (listener) => {
+	if (typeof listener !== 'function') {
+		return () => {};
+	}
+	ensureSeekInterceptors();
+	seekListeners.add(listener);
+	return () => {
+		seekListeners.delete(listener);
+	};
+};
+
+export const seekPlayingPosition = (seconds) => {
+	const numericSeconds = Number(seconds);
+	if (!Number.isFinite(numericSeconds)) {
+		return false;
+	}
+	const trialStart = Number(getPlayingSong()?.freeTrialInfo?.start) || 0;
+	return dispatchNCMAction({
+		type: 'playing/setPlayingPosition',
+		payload: {
+			duration: Math.max(0, numericSeconds - trialStart),
+		},
+	});
+};
+
+const parseClockSeconds = (text) => {
+	const match = normalizeString(text).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+	if (!match) {
+		return null;
+	}
+	if (match[3] !== undefined) {
+		return (Number(match[1]) * 3600) + (Number(match[2]) * 60) + Number(match[3]);
+	}
+	return (Number(match[1]) * 60) + Number(match[2]);
+};
+
+export const getCurrentProgressFromDom = (duration = 0) => {
+	const footer = document.querySelector('footer');
+	if (!footer) {
+		return null;
+	}
+
+	const rangeInput = footer.querySelector('input[type="range"]');
+	if (rangeInput) {
+		const raw = rangeInput.value ?? rangeInput.getAttribute?.('aria-valuenow');
+		const value = Number(raw);
+		if (raw !== '' && raw !== null && raw !== undefined && Number.isFinite(value) && value >= 0) {
+			return value;
+		}
+	}
+
+	const normalizedDuration = Number(duration) > 0 ? Number(duration) : 0;
+	if (normalizedDuration > 0) {
+		const slider = footer.querySelector('[class*="StyledSliderContainer"], [class*="slider-default"], [role="slider"]');
+		const style = slider?.getAttribute?.('style') || '';
+		const percentMatch = style.match(/--track-(?:precent|percent)\s*:\s*([0-9.]+)\s*%/i);
+		if (percentMatch) {
+			const percent = Number(percentMatch[1]);
+			if (Number.isFinite(percent) && percent >= 0 && percent <= 100) {
+				return (percent / 100) * normalizedDuration;
+			}
+		}
+	}
+
+	const nodes = Array.from(footer.querySelectorAll('*'));
+	for (const node of nodes) {
+		if (node.children?.length) {
+			continue;
+		}
+		const text = normalizeString(node.textContent);
+		const pairMatch = text.match(/^(\d{1,2}:\d{2}(?::\d{2})?)\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?$/);
+		if (pairMatch) {
+			return parseClockSeconds(pairMatch[1]);
+		}
+	}
+
+	return null;
+};
+
 export const getPlayingState = () => {
 	const state = getNCMStore()?.getState?.();
 	return state?.playing ?? null;
@@ -100,34 +237,229 @@ export const getPlayingSong = () => {
 	return null;
 };
 
+const normalizeVolumeValue = (value) => {
+	if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+	const numericValue = Number(value);
+	if (!Number.isFinite(numericValue)) {
+		return null;
+	}
+	if (numericValue >= 0 && numericValue <= 1) {
+		return numericValue;
+	}
+	if (numericValue > 1 && numericValue <= 100) {
+		return numericValue / 100;
+	}
+	return null;
+};
+
+const getCurrentVolumeFromPlayer = () => {
+	try {
+		const playerSettings = JSON.parse(localStorage.getItem('NM_SETTING_PLAYER') || '{}');
+		const volume = [
+			playerSettings?.volume,
+			playerSettings?.vol,
+			playerSettings?.volumeValue,
+		].map(normalizeVolumeValue).find((candidate) => candidate !== null);
+		if (volume !== undefined) {
+			return volume;
+		}
+	} catch (error) {
+		console.debug('Failed to read NM_SETTING_PLAYER.volume', error);
+	}
+
+	return null;
+};
+
+export const getInitialVolume = () => {
+	const volume = getCurrentVolumeFromPlayer();
+	if (volume !== null) {
+		return volume;
+	}
+
+	return 0.5;
+};
+
+const getVolumeFromEventArgs = (...args) => {
+	for (const arg of [...args].reverse()) {
+		const directVolume = normalizeVolumeValue(arg);
+		if (directVolume !== null) {
+			return directVolume;
+		}
+
+		if (arg && typeof arg === 'object') {
+			const nestedVolume = [
+				arg.volume,
+				arg.vol,
+				arg.value,
+				arg.currentVolume,
+			].map(normalizeVolumeValue).find((candidate) => candidate !== null);
+			if (nestedVolume !== undefined) {
+				return nestedVolume;
+			}
+		}
+	}
+
+	return null;
+};
+
+export const subscribeVolume = (setVolume, isDragging) => {
+	// Native setVolume may leave NM_SETTING_PLAYER unchanged until a later write.
+	let lastStoredVolume = getCurrentVolumeFromPlayer();
+	const syncVolumeState = () => {
+		const currentVolume = getCurrentVolumeFromPlayer();
+		if (currentVolume === lastStoredVolume) return;
+		lastStoredVolume = currentVolume;
+		if (currentVolume !== null && !isDragging()) {
+			setVolume(currentVolume);
+		}
+	};
+	const onVolumeChange = (...args) => {
+		const nextVolume = getVolumeFromEventArgs(...args) ?? getCurrentVolumeFromPlayer();
+		if (nextVolume !== null && !isDragging()) {
+			setVolume(nextVolume);
+		}
+	};
+
+	appendRegisterCall('Volume', 'audioplayer', onVolumeChange);
+	window.addEventListener('storage', syncVolumeState);
+	const volumeSyncTimer = window.setInterval(syncVolumeState, 700);
+
+	return () => {
+		removeRegisterCall('Volume', 'audioplayer', onVolumeChange);
+		window.removeEventListener('storage', syncVolumeState);
+		window.clearInterval(volumeSyncTimer);
+	};
+};
+
+export const isValidArtistId = (id) => /^[1-9]\d*$/.test(normalizeString(id));
+
+export const getArtistHref = (artist) => (
+	isValidArtistId(artist?.id) ? `#/m/artist/?id=${normalizeString(artist.id)}` : ''
+);
+
+export const getNCMHistory = () => {
+	const root = document.getElementById('root');
+	const fiber = root?._reactRootContainer?._internalRoot?.current;
+	if (!fiber) {
+		return null;
+	}
+
+	const stack = [fiber];
+	const visited = new Set();
+	let steps = 0;
+	while (stack.length > 0 && steps++ < 5000) {
+		const current = stack.pop();
+		if (!current || visited.has(current)) {
+			continue;
+		}
+		visited.add(current);
+
+		const props = current.memoizedProps;
+		const history = typeof props?.history?.push === 'function'
+			? props.history
+			: props?.value?.history;
+		if (typeof history?.push === 'function') {
+			return history;
+		}
+
+		if (current.child) {
+			stack.push(current.child);
+		}
+		if (current.sibling) {
+			stack.push(current.sibling);
+		}
+	}
+
+	return null;
+};
+
+export const navigateToArtist = (artist) => {
+	const artistId = normalizeString(artist?.id);
+	if (!isValidArtistId(artistId)) {
+		return false;
+	}
+
+	const history = getNCMHistory();
+	if (!history) {
+		return false;
+	}
+
+	const pathname = `/userDetail/artist/${artistId}`;
+	const artistName = normalizeString(artist?.name);
+	try {
+		history.push({
+			pathname,
+			search: '',
+			state: {
+				resource: {
+					id: artistId,
+					...(artistName ? { name: artistName } : {}),
+				},
+				resourceType: 'artist',
+			},
+		});
+		if (history.location && typeof history.location.pathname === 'string') {
+			return history.location.pathname === pathname;
+		}
+		return true;
+	} catch (error) {
+		console.warn('Failed to navigate to artist via NCM history', error);
+		return false;
+	}
+};
+
 export const getCurrentAudioQuality = () => {
 	const playingSong = getPlayingSong();
-	const bitrate = Number(playingSong?.resourcePlayingQuality);
+	const quality = normalizeString(playingSong?.resourcePlayingQuality).toLowerCase();
 	const envSound = normalizeString(playingSong?.resourcePlayingEnvSound).toLowerCase();
 	const trackFileType = normalizeString(playingSong?.trackFileType).toLowerCase();
+	const resourceType = normalizeString(playingSong?.resourceType).toLowerCase();
+	const isCloudSong = (resourceType === '' || resourceType === 'track') && Boolean(
+		playingSong?.curPlaying?.track?.privilege?.cloudSong
+		|| playingSong?.curTrack?.privilege?.cloudSong
+		|| playingSong?.resourcePrivilege?.cloudSong
+	);
 
-	if (envSound === 'dolby') {
-		return AUDIO_QUALITY_TYPES.DOLBY_ATMOS;
-	}
 	if (trackFileType === 'local') {
 		return AUDIO_QUALITY_TYPES.LOCAL;
 	}
-	if (!Number.isFinite(bitrate)) {
-		return AUDIO_QUALITY_TYPES.LOCAL;
+	if (isCloudSong) {
+		return AUDIO_QUALITY_TYPES.CLOUD;
 	}
-	if (bitrate <= 192) {
-		return AUDIO_QUALITY_TYPES.NORMAL;
+	if (envSound === 'dolby') {
+		return AUDIO_QUALITY_TYPES.DOLBY_ATMOS;
 	}
-	if (bitrate <= 320) {
-		return AUDIO_QUALITY_TYPES.HIGH;
+	if (envSound === 'sky') {
+		return AUDIO_QUALITY_TYPES.SKY;
 	}
-	if (bitrate <= 999) {
-		return AUDIO_QUALITY_TYPES.LOSSLESS;
+	switch (quality) {
+		case '64acc':
+		case 'standard':
+		case 'higher': return AUDIO_QUALITY_TYPES.NORMAL;
+		case 'exhigh': return AUDIO_QUALITY_TYPES.HIGH;
+		case 'lossless':
+		case 'loseless': return AUDIO_QUALITY_TYPES.LOSSLESS;
+		case 'hires': return AUDIO_QUALITY_TYPES.HIRES;
+		case 'dolby': return AUDIO_QUALITY_TYPES.DOLBY_ATMOS;
+		case 'jyeffect': return AUDIO_QUALITY_TYPES.JYEFFECT;
+		case 'jymaster': return AUDIO_QUALITY_TYPES.JYMASTER;
+		case 'sky': return AUDIO_QUALITY_TYPES.SKY;
+		case 'vivid': return AUDIO_QUALITY_TYPES.VIVID;
 	}
-	if (bitrate <= 1999) {
-		return AUDIO_QUALITY_TYPES.HIRES;
-	}
-	return AUDIO_QUALITY_TYPES.HIRES;
+	const value = Number(quality);
+	if (!Number.isFinite(value) || value <= 0) return null;
+	// Quality codes are in kbps/tier codes, while some player payloads report bps.
+	const bitrate = value >= 10000 ? value / 1000 : value;
+	if (bitrate <= 192) return AUDIO_QUALITY_TYPES.NORMAL;
+	if (bitrate <= 320) return AUDIO_QUALITY_TYPES.HIGH;
+	if (bitrate <= 999) return AUDIO_QUALITY_TYPES.LOSSLESS;
+	if (bitrate <= 1999) return AUDIO_QUALITY_TYPES.HIRES;
+	if (bitrate <= 2999) return AUDIO_QUALITY_TYPES.DOLBY_ATMOS;
+	if (bitrate <= 3999) return AUDIO_QUALITY_TYPES.JYEFFECT;
+	if (bitrate <= 4999) return AUDIO_QUALITY_TYPES.JYMASTER;
+	if (bitrate <= 5999) return AUDIO_QUALITY_TYPES.SKY;
+	if (bitrate <= 6999) return AUDIO_QUALITY_TYPES.VIVID;
+	return null;
 };
 
 export const getPlayingSongId = () => {
@@ -638,16 +970,13 @@ const dispatchRegisteredEvent = (eventName, args) => {
 };
 
 export const appendRegisterCall = (name, namespace, callback) => {
-	if (typeof channel === 'undefined' || typeof channel.registerCall !== 'function') {
-		return callback;
-	}
-
 	const eventName = `${namespace}.on${name}`;
 	if (!registeredEvents.has(eventName)) {
+		if (typeof channel === 'undefined' || typeof channel.registerCall !== 'function') return callback;
+		// Register on channel's default ('nej') slot so NCM 3.1.46's 'websdk' slot (outer progress bar) stays intact.
+		const dispatch = (...args) => dispatchRegisteredEvent(eventName, args);
+		channel.registerCall(eventName, dispatch);
 		registeredEvents.add(eventName);
-		channel.registerCall(eventName, (...args) => {
-			dispatchRegisteredEvent(eventName, args);
-		});
 	}
 
 	if (!registeredCallbacks.has(eventName)) {
@@ -658,17 +987,8 @@ export const appendRegisterCall = (name, namespace, callback) => {
 };
 
 export const removeRegisterCall = (name, namespace, callback) => {
-	if (typeof channel === 'undefined' || typeof channel.registerCall !== 'function') {
-		return;
-	}
-
 	const eventName = `${namespace}.on${name}`;
-	if (!registeredCallbacks.has(eventName)) {
-		return;
-	}
-
-	registeredCallbacks.get(eventName).delete(callback);
-	if (registeredCallbacks.get(eventName).size === 0) {
-		registeredCallbacks.delete(eventName);
-	}
+	const callbacks = registeredCallbacks.get(eventName);
+	if (!callbacks?.delete(callback) || callbacks.size) return;
+	registeredCallbacks.delete(eventName);
 };

@@ -1,7 +1,7 @@
 import './lyric-provider.js';
 import { getSetting, setSetting, copyTextToClipboard } from './utils.js';
 import { showContextMenu } from './context-menu';
-import { appendRegisterCall, getIsPlayingFromPlayStateEvent, getPlayerButton, isPlayerPlaying, removeRegisterCall } from './ncm-compat.js';
+import { appendRegisterCall, getIsPlayingFromPlayStateEvent, getPlayerButton, isPlayerPlaying, removeRegisterCall, seekPlayingPosition } from './ncm-compat.js';
 import { useRnpLyricPageOpen } from './rnp-page-state.js';
 import './lyrics.scss';
 
@@ -22,6 +22,18 @@ const VIRTUALIZED_LYRIC_MIN_LINES = 90;
 const VIRTUALIZED_LYRIC_WINDOW_BEFORE = 24;
 const VIRTUALIZED_LYRIC_WINDOW_AFTER = 30;
 const VIRTUALIZED_LYRIC_SCROLLING_EXTRA = 12;
+const LYRIC_FONT_SIZE_REFERENCE_WIDTH = 1600;
+const LYRIC_FONT_SIZE_REFERENCE_HEIGHT = 900;
+
+const resolveLyricFontSize = (fontSize, adaptive, adaptiveScalePercent, viewportWidth, viewportHeight) => {
+	const baseFontSize = clamp(Number(fontSize) || 32, 16, 64);
+	if (!adaptive) return baseFontSize;
+
+	const adaptiveScale = clamp((Number(adaptiveScalePercent) || 100) / 100, 0.75, 1.5);
+	const widthScale = Math.max(0, Number(viewportWidth) || LYRIC_FONT_SIZE_REFERENCE_WIDTH) / LYRIC_FONT_SIZE_REFERENCE_WIDTH;
+	const heightScale = Math.max(0, Number(viewportHeight) || LYRIC_FONT_SIZE_REFERENCE_HEIGHT) / LYRIC_FONT_SIZE_REFERENCE_HEIGHT;
+	return Math.round(clamp(baseFontSize * Math.min(widthScale, heightScale) * adaptiveScale, 16, 64) * 100) / 100;
+};
 
 const estimateLyricLineHeight = (line, options) => {
 	const fontSize = Math.max(1, Number(options.fontSize) || 32);
@@ -105,6 +117,8 @@ export function Lyrics(props) {
 	const [containerWidth, setContainerWidth] = useState(0);
 
 	const [fontSize, setFontSize] = useState(getSetting('lyric-font-size', 32));
+	const [adaptiveFontSize, setAdaptiveFontSize] = useState(getSetting('lyric-font-size-adaptive', false));
+	const [adaptiveFontSizeScale, setAdaptiveFontSizeScale] = useState(getSetting('lyric-font-size-adaptive-scale', 100));
 	const [lyricFade, setLyricFade] = useState(getSetting('lyric-fade', false));
 	const [lyricZoom, setLyricZoom] = useState(getSetting('lyric-zoom', false));
 	const [lyricBlur, setLyricBlur] = useState(getSetting('lyric-blur', false));
@@ -117,6 +131,13 @@ export function Lyrics(props) {
 	const [currentLyricAlignmentPercentage, setCurrentLyricAlignmentPercentage] = useState(parseInt(getSetting('current-lyric-alignment-percentage', 50)));
 	const [lyricStagger, setLyricStagger] = useState(getSetting('lyric-stagger', true));
 	const [lyricGlow, setLyricGlow] = useState(getSetting('lyric-glow', true));
+	const resolvedFontSize = resolveLyricFontSize(
+		fontSize,
+		adaptiveFontSize,
+		adaptiveFontSizeScale,
+		typeof window === 'undefined' ? LYRIC_FONT_SIZE_REFERENCE_WIDTH : window.innerWidth,
+		typeof window === 'undefined' ? LYRIC_FONT_SIZE_REFERENCE_HEIGHT : window.innerHeight,
+	);
 
 	const [overviewMode, setOverviewMode] = useState(false);
 	const [overviewModeScrolling, setOverviewModeScrolling] = useState(false);
@@ -193,6 +214,10 @@ export function Lyrics(props) {
 			return;
 		}
 		shouldTransit.current = false;
+		if (e.detail.songId) {
+			pendingSongId.current = e.detail.songId;
+			setSongId(e.detail.songId);
+		}
 		preProcessMapping(e.detail.lyrics);
 		if (!e.detail.amend){
 			setScrollingMode(false);
@@ -217,6 +242,10 @@ export function Lyrics(props) {
 		shouldTransit.current = false;
 		if (window.currentLyrics) {
 			const currentLyrics = window.currentLyrics.lyrics;
+			if (window.currentLyrics.songId) {
+				pendingSongId.current = window.currentLyrics.songId;
+				setSongId(window.currentLyrics.songId);
+			}
 			preProcessMapping(currentLyrics);
 			setLyrics(currentLyrics);
 			setHasTranslation(currentLyrics.some((x) => x.translatedLyric));
@@ -243,7 +272,7 @@ export function Lyrics(props) {
 		}
 		heightOfItems.current = heights;
 		//console.log('heightOfItems', heightOfItems.current);
-	}, [lyrics, containerWidth, fontSize, showTranslation, showRomaji, useKaraokeLyrics, karaokeAnimation, currentLine, scrollingMode, scrollingFocusLine, recalcCounter]);
+	}, [lyrics, containerWidth, resolvedFontSize, showTranslation, showRomaji, useKaraokeLyrics, karaokeAnimation, currentLine, scrollingMode, scrollingFocusLine, recalcCounter]);
 
 	const recalcHeightOfItems = () => {
 		if (!lyrics) return;
@@ -291,7 +320,7 @@ export function Lyrics(props) {
 	useEffect(() => { // Recalculate vertical positions and transforms of each line
 		if (lyrics == null || lyrics == undefined) return;
 
-		const space = fontSize * 1.2;
+		const space = resolvedFontSize * 1.2;
 		const delayByOffset = (offset) => {
 			//console.log(currentLine, previousFocusedLineRef.current);
 			if (currentLineForScrolling == previousFocusedLineRef.current || scrollingMode) {
@@ -443,7 +472,7 @@ export function Lyrics(props) {
 	},[
 		currentLineForScrolling,
 		containerHeight, containerWidth,
-		fontSize, lyricFade, lyricZoom, lyricBlur, lyricRotate, RotateCurvature,
+		resolvedFontSize, lyricFade, lyricZoom, lyricBlur, lyricRotate, RotateCurvature,
 		showTranslation, showRomaji, useKaraokeLyrics,
 		scrollingMode, scrollingFocusLine,
 		currentLyricAlignmentPercentage,
@@ -539,8 +568,8 @@ export function Lyrics(props) {
 	useEffect(() => {
 		appendRegisterCall("PlayState", "audioplayer", onPlayStateChange);
 		appendRegisterCall("PlayProgress", "audioplayer", onPlayProgress);
-		const _channalCall = channel.call;
-		channel.call = (name, ...args) => {
+		const originalCall = channel.call;
+		const handleCall = function (name, ...args) {
 			if (name == "audioplayer.seek") {
 				if (isCurrentModeSession()) {
 					currentTime.current = parseInt(args[1][2] * 1000);
@@ -549,12 +578,13 @@ export function Lyrics(props) {
 					setSeekCounter(+new Date());
 				}
 			}
-			_channalCall(name, ...args);
+			return originalCall.call(this, name, ...args);
 		};
+		channel.call = handleCall;
 		return () => {
 			removeRegisterCall("PlayState", "audioplayer", onPlayStateChange);
 			removeRegisterCall("PlayProgress", "audioplayer", onPlayProgress);
-			channel.call = _channalCall;
+			if (channel.call === handleCall) channel.call = originalCall;
 		}
 	}, []);
 
@@ -563,11 +593,14 @@ export function Lyrics(props) {
 		shouldTransit.current = true;
 		setScrollingMode(false);
 		//console.log(songId);
-		channel.call("audioplayer.seek", () => {}, [
-			songId,
-			`${songId}|seek|${Math.random().toString(36).substring(6)}`,
-			time / 1000,
-		]);
+		const targetSeconds = time / 1000;
+		if (!seekPlayingPosition(targetSeconds)) {
+			channel.call("audioplayer.seek", () => {}, [
+				songId,
+				`${songId}|seek|${Math.random().toString(36).substring(6)}`,
+				targetSeconds,
+			]);
+		}
 		/*console.log("audioplayer.seek", () => {}, [
 			songId,
 			`${songId}|seek|${Math.random().toString(36).substring(6)}`,
@@ -656,6 +689,12 @@ export function Lyrics(props) {
 		const onLyricFontSizeChange = (e) => {
 			setFontSize(e.detail ?? 32);
 		}
+		const onLyricFontSizeAdaptiveChange = (e) => {
+			setAdaptiveFontSize(e.detail ?? false);
+		}
+		const onLyricFontSizeAdaptiveScaleChange = (e) => {
+			setAdaptiveFontSizeScale(e.detail ?? 100);
+		}
 		const onLyricFadeChange = (e) => {
 			setLyricFade(e.detail ?? false);
 		}
@@ -687,6 +726,8 @@ export function Lyrics(props) {
 			setLyricGlow(e.detail ?? true);
 		}
 		document.addEventListener("rnp-lyric-font-size", onLyricFontSizeChange);
+		document.addEventListener("rnp-lyric-font-size-adaptive", onLyricFontSizeAdaptiveChange);
+		document.addEventListener("rnp-lyric-font-size-adaptive-scale", onLyricFontSizeAdaptiveScaleChange);
 		document.addEventListener("rnp-lyric-fade", onLyricFadeChange);
 		document.addEventListener("rnp-lyric-zoom", onLyricZoomChange);
 		document.addEventListener("rnp-lyric-blur", onLyricBlurChange);
@@ -698,6 +739,8 @@ export function Lyrics(props) {
 		document.addEventListener("rnp-lyric-glow", onLyricGlowChange);
 		return () => {
 			document.removeEventListener("rnp-lyric-font-size", onLyricFontSizeChange);
+			document.removeEventListener("rnp-lyric-font-size-adaptive", onLyricFontSizeAdaptiveChange);
+			document.removeEventListener("rnp-lyric-font-size-adaptive-scale", onLyricFontSizeAdaptiveScaleChange);
 			document.removeEventListener("rnp-lyric-fade", onLyricFadeChange);
 			document.removeEventListener("rnp-lyric-zoom", onLyricZoomChange);
 			document.removeEventListener("rnp-lyric-blur", onLyricBlurChange);
@@ -785,7 +828,7 @@ export function Lyrics(props) {
 				className={`rnp-lyrics ${isPureMusic ? 'pure-music' : ''} ${(overviewMode || isUnsynced) ? 'overview-mode-hide' : ''}`}
 				ref={containerRef}
 				style={{
-					fontSize: `${fontSize}px`,
+					fontSize: `${resolvedFontSize}px`,
 				}}>
 				{lyrics && lyrics.map((line, index) => {
 					const transforms = lineTransforms[index] ?? { top: 0, scale: 1, delay: 0, blur: 0 };
@@ -799,7 +842,7 @@ export function Lyrics(props) {
 							transforms={transforms}
 							outOfRangeScrolling={outOfRangeScrolling}
 							height={estimateLyricLineHeight(line, {
-								fontSize,
+								fontSize: resolvedFontSize,
 								showTranslation,
 								showRomaji,
 								useKaraokeLyrics,
@@ -1466,9 +1509,12 @@ function Scrollbar(props) {
 		const heightOfTrack = props.containerHeight - thumbHeight;
 		const perStep = heightOfTrack / (totalSteps - 1);
 		let dragging = false;
+		let activePointerId = null;
 		let startX, startY, offsetX, offsetY, trackTopY;
-		const onMouseDown = (e) => {
+		const onPointerDown = (e) => {
+			if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
 			dragging = true;
+			activePointerId = e.pointerId;
 			thumb.classList.add('dragging');
 			thumb.style.transitionDuration = '0.2s';
 			thumb.style.transltionTimingFunction = 'ease-out';
@@ -1477,12 +1523,14 @@ function Scrollbar(props) {
 			offsetX = e.offsetX;
 			offsetY = e.offsetY;
 			trackTopY = scrollbarRef.current.getBoundingClientRect().top;
-			document.addEventListener('mousemove', onMouseMove);
-			document.addEventListener('mouseup', onMouseUp);
+			thumb.setPointerCapture?.(e.pointerId);
+			thumb.addEventListener('pointermove', onPointerMove);
+			thumb.addEventListener('pointerup', onPointerUp);
+			thumb.addEventListener('pointercancel', onPointerUp);
 		}
 		let lastFocusLine = props.current;
-		const onMouseMove = (e) => {
-			if (!dragging) return;
+		const onPointerMove = (e) => {
+			if (!dragging || e.pointerId !== activePointerId) return;
 			const diffX = e.clientX - startX;
 			let y = e.clientY - trackTopY - offsetY;
 			if (Math.abs(diffX) > 300) {
@@ -1499,25 +1547,30 @@ function Scrollbar(props) {
 			//console.log(props.nonInterludeToAll[cloest]);
 			props.scrollingFocusOnLine(props.nonInterludeToAll[cloest]);
 		}
-		const onMouseUp = (e) => {
+		const onPointerUp = (e) => {
+			if (e.pointerId !== activePointerId) return;
 			dragging = false;
+			activePointerId = null;
 			thumb.classList.remove('dragging');
 			thumb.style.transitionDuration = '';
 			//thumb.style.transform = `none`;
 			thumb.style.transltionTimingFunction = '';
-			document.removeEventListener('mousemove', onMouseMove);
-			document.removeEventListener('mouseup', onMouseUp);
+			thumb.removeEventListener('pointermove', onPointerMove);
+			thumb.removeEventListener('pointerup', onPointerUp);
+			thumb.removeEventListener('pointercancel', onPointerUp);
 			props.exitScrollingModeSoon();
 		}
-		thumb.addEventListener('mousedown', onMouseDown);
+		thumb.addEventListener('pointerdown', onPointerDown);
 		return () => {
 			dragging = false;
+			activePointerId = null;
 			thumb.classList.remove('dragging');
 			thumb.style.transitionDuration = '';
 			thumb.style.transltionTimingFunction = '';
-			thumb.removeEventListener('mousedown', onMouseDown);
-			document.removeEventListener('mousemove', onMouseMove);
-			document.removeEventListener('mouseup', onMouseUp);
+			thumb.removeEventListener('pointerdown', onPointerDown);
+			thumb.removeEventListener('pointermove', onPointerMove);
+			thumb.removeEventListener('pointerup', onPointerUp);
+			thumb.removeEventListener('pointercancel', onPointerUp);
 			props.exitScrollingModeSoon();
 		}
 	}, [props.nonInterludeToAll, props.allToNonInterlude, props.containerHeight]);
@@ -1542,7 +1595,7 @@ function LyricOverview(props) {
 	useEffect(() => {
 		const container = props.overviewContainerRef.current;
 		let selecting = false;
-		const onWheel = () => {
+		const onUserScroll = () => {
 			props.setOverviewModeScrolling(true);
 			if (!selecting) props.exitOverviewModeScrollingSoon();
 		};
@@ -1567,10 +1620,12 @@ function LyricOverview(props) {
 			document.removeEventListener('mousemove', onMouseMove);
 			document.removeEventListener('mouseup', onMouseUp);
 		};
-		container.addEventListener('wheel', onWheel);
+		container.addEventListener('wheel', onUserScroll);
+		container.addEventListener('scroll', onUserScroll, { passive: true });
 		container.addEventListener('mousedown', onMouseDown);
 		return () => {
-			container.removeEventListener('wheel', onWheel);
+			container.removeEventListener('wheel', onUserScroll);
+			container.removeEventListener('scroll', onUserScroll);
 			container.removeEventListener('mousedown', onMouseDown);
 			document.removeEventListener('mousemove', onMouseMove);
 			document.removeEventListener('mouseup', onMouseUp);

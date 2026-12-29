@@ -15,10 +15,12 @@ export function Background(props) {
 	const [url, setUrl] = useState('');
 	const [staticFluid, setStaticFluid] = useState(true);
 	const image = props.image;
+	const pageOpen = useRnpLyricPageOpen();
 
 	useEffect(() => {
+		if (!pageOpen) return;
+		if (image.complete) setUrl(image.src);
 		const observer = new MutationObserver(() => {
-			if (image.src === url) return;
 			if (image.complete) {
 				setUrl(image.src);
 			}
@@ -32,15 +34,17 @@ export function Background(props) {
 			observer.disconnect();
 			image.removeEventListener('load', onload);
 		}
-	}, [image]);
+	}, [image, pageOpen]);
 
 	useEffect(() => {
-		document.addEventListener('rnp-background-type', (e) => {
-			setType(e.detail.type ?? 'blur');
-		});
-		document.addEventListener('rnp-static-fluid', (e) => {
-			setStaticFluid(e.detail ?? false);
-		});
+		const onType = (e) => setType(e.detail.type ?? 'blur');
+		const onStatic = (e) => setStaticFluid(e.detail ?? false);
+		document.addEventListener('rnp-background-type', onType);
+		document.addEventListener('rnp-static-fluid', onStatic);
+		return () => {
+			document.removeEventListener('rnp-background-type', onType);
+			document.removeEventListener('rnp-static-fluid', onStatic);
+		};
 	}, []);
 	
 	return (
@@ -90,18 +94,19 @@ function BlurBackground(props) {
 }
 
 function GradientBackground(props) {
+	const pageOpen = useRnpLyricPageOpen();
 	const [gradient, setGradient] = useState('linear-gradient(-45deg, #666, #fff)');
 	useEffect(() => {
+		if (!pageOpen || !props.url) return;
 		const image = new Image();
 		image.crossOrigin = 'Anonymous';
-		console.log('loading image');
 		image.onload = () => {
-			console.log('image loaded');
 			const palette = colorThief.getPalette(image);
 			setGradient(getGradientFromPalette(palette));
 		};
 		image.src = props.url;
-	}, [props.url]);
+		return () => { image.onload = null; };
+	}, [props.url, pageOpen]);
 
 	return (
 		<div className="rnp-background-gradient" style={{ backgroundImage: gradient }} />
@@ -156,6 +161,7 @@ function FluidBackground(props) {
 	}, []);
 
 	useEffect(() => {
+		if (!pageOpen || !props.url) return;
 		const image = new Image();
 		image.crossOrigin = 'Anonymous';
 		image.onload = () => {
@@ -177,7 +183,8 @@ function FluidBackground(props) {
 				animation-delay: -${parseInt(Math.random() * 60)}s !important;
 			}
 		`;
-	}, [props.url]);
+		return () => { image.onload = null; };
+	}, [props.url, pageOpen]);
 
 	const onResize = () => {
 		const { width, height } = document.body.getBoundingClientRect();

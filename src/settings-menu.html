@@ -160,6 +160,14 @@
 				<label for="lyric-font-size" class="rnp-slider-label">字体大小<button class="rnp-slider-reset"></button></label>
 				<input id="lyric-font-size" type="range" class="rnp-slider" min="16" max="64" step="1" value="32" default="32">
 			</div>
+			<div class="rnp-checkbox-wrapper">
+				<input id="lyric-font-size-adaptive" type="checkbox" class="rnp-checkbox">
+				<label for="lyric-font-size-adaptive" class="rnp-checkbox-label">字体大小自适应</label>
+			</div>
+			<div class="rnp-slider-wrapper" style="margin-bottom: 10px;">
+				<label for="lyric-font-size-adaptive-scale" class="rnp-slider-label">自适应字号比例<button class="rnp-slider-reset"></button></label>
+				<input id="lyric-font-size-adaptive-scale" type="range" class="rnp-slider" min="75" max="150" step="5" value="100" default="100">
+			</div>
 			<div class="rnp-slider-wrapper" style="transform: scale(0.9); transform-origin: right; margin-bottom: 10px;">
 				<label for="lyric-romaji-size-em" class="rnp-slider-label">罗马音<button class="rnp-slider-reset"></button></label>
 				<input id="lyric-romaji-size-em" type="range" class="rnp-slider" min="0.3" max="1.5" step="0.05" value="0.6" default="0.6">
@@ -267,6 +275,14 @@
 					<button class="rnp-select-group-btn" value="translation-first">译名优先</button>
 					<button class="rnp-select-group-btn" value="both">同时显示</button>
 				</div>
+			</div>
+			<div class="rnp-checkbox-wrapper">
+				<input id="prefer-line-lyrics" type="checkbox" class="rnp-checkbox">
+				<label for="prefer-line-lyrics" class="rnp-checkbox-label">优先使用网易云逐行歌词（有逐行歌词时停用逐字版本）</label>
+			</div>
+			<div class="rnp-checkbox-wrapper">
+				<input id="cover-only" type="checkbox" class="rnp-checkbox">
+				<label for="cover-only" class="rnp-checkbox-label">仅点击底栏封面打开播放页</label>
 			</div>
 			<div class="rnp-checkbox-wrapper">
 				<input id="hide-song-alias-name" type="checkbox" class="rnp-checkbox">

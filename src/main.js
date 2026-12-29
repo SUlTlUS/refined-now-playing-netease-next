@@ -15,7 +15,7 @@ import { whatsNew } from './whats-new.js';
 import { showContextMenu } from './context-menu.js';
 import { MiniSongInfo } from './mini-song-info.js';
 import { FontSettings } from './font-settings.js';
-import { appendRegisterCall, fetchSongDetailBySongId, getNCMStore, getPlayingSong, getPlayingSongId } from './ncm-compat.js';
+import { appendRegisterCall, fetchSongDetailBySongId, getArtistHref, getNCMStore, getPlayingSong, getPlayingSongId, isWindowMaximized, maximizeWindow, minimizeWindow, navigateToArtist } from './ncm-compat.js';
 import { createRoot } from 'react-dom/client';
 import { V3PlayerControls } from './v3-player-controls.js';
 
@@ -524,7 +524,7 @@ const getPlayingAlias = (playingSong, songDetail = null) => {
 		return translation || alias;
 	}
 	if (displayMode === 'both') {
-		return Array.from(new Set([alias, translation].filter(Boolean))).join(' / ');
+		return Array.from(new Set([alias, translation].filter(Boolean))).join('\n');
 	}
 	return alias || translation;
 };
@@ -1354,16 +1354,12 @@ const waitForNativeMenu = (delay = 80) => new Promise((resolve) => {
 	window.setTimeout(resolve, delay);
 });
 
-const openArtistFromNativeUI = (artist, fallbackHref = '') => {
+const openArtistByName = (artist) => {
 	const target = findNativeArtistTarget(artist);
-	if (clickNativeNavigationTarget(target)) {
+	if (target && getNativeJumpText(target) === normalizeComparableText(artist?.name) && clickNativeNavigationTarget(target)) {
 		return closeRnpLyricPageSoon();
 	}
-	return navigateWithinApp(fallbackHref);
-};
-
-const openArtistFromPluginLink = (artist, fallbackHref = '') => {
-	return openArtistFromNativeUI(artist, fallbackHref);
+	return false;
 };
 
 const openMoreFromNativeUI = () => {
@@ -1433,11 +1429,6 @@ const appendLineLink = (container, label, { href = '', onNavigate = null, classN
 			return href ? navigateWithinApp(href) : false;
 		};
 		link.addEventListener('click', (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			triggerNavigation();
-		});
-		link.addEventListener('mouseup', (event) => {
 			event.preventDefault();
 			event.stopPropagation();
 			triggerNavigation();
@@ -1713,7 +1704,7 @@ const updateV3LyricPageInfo = () => {
 		const artistLine = document.createElement('li');
 		artistLine.classList.add('rnp-artist-line');
 		for (const [index, artist] of info.artists.entries()) {
-			const artistHref = artist.id ? `#/m/artist/?id=${artist.id}` : '';
+			const artistHref = getArtistHref(artist);
 			if (index > 0) {
 				appendLineSeparator(artistLine);
 			}
@@ -1722,7 +1713,14 @@ const updateV3LyricPageInfo = () => {
 				artist.name,
 				{
 					href: artistHref,
-					onNavigate: () => openArtistFromPluginLink(artist, artistHref),
+					// Use NCM v3 MemoryHistory route directly to avoid v2 hash routes and footer ancestor clicks.
+					onNavigate: () => {
+						if (navigateToArtist(artist)) {
+							closeRnpLyricPage();
+							return true;
+						}
+						return openArtistByName(artist);
+					},
 					className: 'rnp-artist-link',
 				}
 			);
@@ -1747,6 +1745,19 @@ const updateV3LyricPageInfo = () => {
 		);
 
 		const sourceLine = document.createElement('li');
+		const commentSelector = 'footer [title*="评论"], footer [aria-label*="评论"], footer #btn_pc_minibar_comment';
+		if (document.querySelector(commentSelector)) {
+			appendLineLink(sourceLine, '评论', {
+				onNavigate: () => {
+					const target = document.querySelector(commentSelector);
+					if (!target) return false;
+					closeRnpLyricPage();
+					target.click();
+					return true;
+				},
+			});
+			appendLineSeparator(sourceLine, ' · ');
+		}
 		sourceLine.classList.add('rnp-song-id-line');
 		appendLineLink(
 			sourceLine,
@@ -1774,9 +1785,10 @@ const updateV3LyricPageInfo = () => {
 
 let v3LyricPageUpdateTimer = 0;
 const scheduleV3LyricPageInfoUpdate = () => {
-	clearTimeout(v3LyricPageUpdateTimer);
+	if (!document.body.classList.contains(RNP_PAGE_OPEN_CLASS) || v3LyricPageUpdateTimer) return;
 	v3LyricPageUpdateTimer = window.setTimeout(() => {
-		updateV3LyricPageInfo();
+		v3LyricPageUpdateTimer = 0;
+		if (document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) updateV3LyricPageInfo();
 	}, 0);
 };
 
@@ -2194,6 +2206,7 @@ const getNativeWindowControlButton = (action) => {
 		}
 	}
 
+	if (action === 'minimize') return null;
 	const slotPoint = getWindowControlSlotPoint(group, action);
 	if (slotPoint) {
 		const nearestButton = [...buttons].sort((first, second) => {
@@ -2220,7 +2233,38 @@ const getNativeWindowControlButton = (action) => {
 	}
 };
 
+const findNativeWindowControlBySelector = (selector) => (
+	Array.from(document.querySelectorAll(selector)).find((element) => !element.closest(`#${RNP_VIEW_ID}`)) ?? null
+);
+
 const triggerNativeWindowAction = (action) => {
+	if (action === 'minimize') {
+		if (minimizeWindow()) {
+			return true;
+		}
+		const nativeMinimizeButton = findNativeWindowControlBySelector(
+			'.cmd-icon-minimize, [aria-label="minimize"], [title="最小化"]'
+		) ?? getNativeWindowControlButton('minimize');
+		if (nativeMinimizeButton && typeof nativeMinimizeButton.click === 'function') {
+			nativeMinimizeButton.click();
+			return true;
+		}
+		return false;
+	}
+	if (action === 'maximize') {
+		if (maximizeWindow()) {
+			return true;
+		}
+		const nativeMaximizeButton = findNativeWindowControlBySelector(
+			'.cmd-icon-maximize, .cmd-icon-unmaximize, .cmd-icon-restore, [aria-label="maximize"], [aria-label="unmaximize"], [aria-label="restore"], [title="最大化"], [title="向下还原"], [title="还原"]'
+		) ?? getNativeWindowControlButton('maximize');
+		if (nativeMaximizeButton && typeof nativeMaximizeButton.click === 'function') {
+			nativeMaximizeButton.click();
+			return true;
+		}
+		return false;
+	}
+
 	const target = getNativeWindowControlButton(action);
 	if (target && clickDomElement(target, getElementCenterPoint(target))) {
 		return true;
@@ -2250,12 +2294,24 @@ const dragRnpWindow = () => {
 	return false;
 };
 
+const isRnpFullScreen = () => Boolean(
+	document.fullscreenElement || document.body.classList.contains('rnp-full-screen')
+);
+
 const syncRnpWindowControlState = () => {
+	const maximizeButton = document.querySelector(`#${RNP_VIEW_ID} .rnp-window-tool-maximize`);
+	if (maximizeButton) {
+		const isMaximized = isWindowMaximized();
+		const maximizeLabel = isMaximized ? '向下还原' : '最大化';
+		maximizeButton.classList.toggle('is-active', isMaximized);
+		maximizeButton.title = maximizeLabel;
+		maximizeButton.setAttribute('aria-label', maximizeLabel);
+	}
 	const fullScreenButton = document.querySelector(`#${RNP_VIEW_ID} .rnp-window-tool-fullscreen`);
 	if (!fullScreenButton) {
 		return;
 	}
-	const isFullScreen = Boolean(document.fullscreenElement);
+	const isFullScreen = isRnpFullScreen();
 	fullScreenButton.classList.toggle('is-active', isFullScreen);
 	fullScreenButton.title = isFullScreen ? '退出全屏' : '全屏';
 	fullScreenButton.setAttribute('aria-label', isFullScreen ? '退出全屏' : '全屏');
@@ -2318,11 +2374,15 @@ const onNativeNowPlayingTriggerEvent = (event) => {
 	if (event.shiftKey) {
 		return;
 	}
-	if (!getNativeNowPlayingTrigger(event)) {
+	const trigger = getNativeNowPlayingTrigger(event);
+	if (!trigger) {
 		return;
 	}
 
 	stopNativeNowPlayingEvent(event);
+	if (trigger.matches(NATIVE_BOTTOM_BAR_SELECTOR) && getSetting('cover-only', false)) {
+		return;
+	}
 	if (event.type === 'pointerup' || event.type === 'mouseup' || event.type === 'click') {
 		openRnpLyricPageFromNativeEvent(event);
 	}
@@ -2357,9 +2417,12 @@ const syncRnpPageWindowTools = (view) => {
 	}
 
 	const windowTools = view.querySelector('.rnp-window-tools');
-	view.querySelectorAll('.rnp-window-tool-minimize, .rnp-window-tool-maximize, .rnp-window-tool-close').forEach((button) => {
+	view.querySelectorAll('.rnp-window-tool-close').forEach((button) => {
 		button.remove();
 	});
+	const maximizeButton = view.querySelector('.rnp-window-tool-maximize');
+	maximizeButton?.setAttribute('title', '最大化 / 还原');
+	maximizeButton?.setAttribute('aria-label', '最大化 / 还原');
 	const fullScreenButton = view.querySelector('.rnp-window-tool-fullscreen');
 	fullScreenButton?.setAttribute('title', '全屏');
 	fullScreenButton?.setAttribute('aria-label', '全屏');
@@ -2489,13 +2552,29 @@ const createV3LyricPage = () => {
 		event.stopPropagation();
 		dragRnpWindow();
 	});
+	view.querySelector('.rnp-window-drag-region')?.addEventListener('pointerdown', (event) => {
+		if (event.pointerType === 'mouse' || !event.isPrimary) {
+			return;
+		}
+		event.preventDefault();
+		event.stopPropagation();
+		dragRnpWindow();
+	});
 	view.querySelector('.rnp-window-tool-minimize')?.addEventListener('click', (event) => {
 		suppressEventAndBlur(event);
-		triggerNativeWindowAction('minimize');
+		if (isRnpFullScreen()) {
+			void toggleFullScreen(false).then(() => triggerNativeWindowAction('minimize'));
+		} else {
+			triggerNativeWindowAction('minimize');
+		}
 	});
 	view.querySelector('.rnp-window-tool-maximize')?.addEventListener('click', (event) => {
 		suppressEventAndBlur(event);
-		triggerNativeWindowAction('maximize');
+		if (isRnpFullScreen()) {
+			void toggleFullScreen(false).then(() => triggerNativeWindowAction('maximize'));
+		} else {
+			triggerNativeWindowAction('maximize');
+		}
 	});
 	view.querySelector('.rnp-window-tool-close')?.addEventListener('click', (event) => {
 		suppressEventAndBlur(event);
@@ -2634,6 +2713,15 @@ const addSettingsMenu = async () => {
 			slider.addEventListener("mouseup", e => {
 				document.body.classList.remove(addClassWhenAdjusting);
 			});
+			slider.addEventListener('pointerdown', () => {
+				document.body.classList.add(addClassWhenAdjusting);
+			});
+			const finishTouchAdjusting = () => {
+				document.body.classList.remove(addClassWhenAdjusting);
+			};
+			slider.addEventListener('pointerup', finishTouchAdjusting);
+			slider.addEventListener('pointercancel', finishTouchAdjusting);
+			slider.addEventListener('lostpointercapture', finishTouchAdjusting);
 		}
 		applyValue(slider.value);
 		sliderEnhance(slider);
@@ -2775,6 +2863,8 @@ const addSettingsMenu = async () => {
 		// 歌词
 		const originalLyricBold = getOptionDom('#original-lyric-bold');
 		const lyricFontSize = getOptionDom('#lyric-font-size');
+		const lyricFontSizeAdaptive = getOptionDom('#lyric-font-size-adaptive');
+		const lyricFontSizeAdaptiveScale = getOptionDom('#lyric-font-size-adaptive-scale');
 		const lyricRomajiSizeEm = getOptionDom('#lyric-romaji-size-em');
 		const lyricTranslationSizeEm = getOptionDom('#lyric-translation-size-em');
 		const lyricFade = getOptionDom('#lyric-fade');
@@ -2795,6 +2885,14 @@ const addSettingsMenu = async () => {
 		bindSliderToFunction(lyricFontSize, (x) => {
 			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size', { detail: x }));
 		}, 32, 'change');
+		bindCheckboxToFunction(lyricFontSizeAdaptive, (x) => {
+			lyricFontSize.disabled = x;
+			lyricFontSize.parentElement.classList.toggle('disabled', x);
+			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size-adaptive', { detail: x }));
+		}, false);
+		bindSliderToFunction(lyricFontSizeAdaptiveScale, (x) => {
+			document.dispatchEvent(new CustomEvent('rnp-lyric-font-size-adaptive-scale', { detail: x }));
+		}, 100, 'input');
 		bindSliderToFunction(lyricRomajiSizeEm, (x) => {
 			document.body.style.setProperty('--lyric-romaji-size-em', `${x}em`);
 			window.dispatchEvent(new Event('recalc-lyrics'));
@@ -2893,6 +2991,12 @@ const addSettingsMenu = async () => {
 
 		// 杂项
 		const songAliasDisplayMode = getOptionDom('#song-alias-display-mode');
+		const preferLineLyrics = getOptionDom('#prefer-line-lyrics');
+		bindCheckboxToClass(preferLineLyrics, 'prefer-line-lyrics', false);
+		preferLineLyrics.addEventListener('change', () => {
+			document.dispatchEvent(new Event('rnp-lyric-format-changed'));
+		});
+		bindCheckboxToClass(getOptionDom('#cover-only'), 'cover-only', false);
 		const hideSongAliasName = getOptionDom('#hide-song-alias-name');
 		bindSelectGroupToClasses(
 			songAliasDisplayMode,
@@ -2964,29 +3068,67 @@ const addSettingsMenu = async () => {
 	hijackFailureNoticeCheck();
 };
 
-const toggleFullScreen = (force = null) => {
-	if (!document.fullscreenElement) {
-		if (force === false) return;
-		document.documentElement.requestFullscreen();
-		if (loadedPlugins['RoundCornerNCM']) {
-			betterncm.app.setRoundedCorner(false);
-		}
-		document.body.classList.add('rnp-full-screen');
-		document.querySelector('.rnp-full-screen-button')?.setAttribute('title', '退出全屏');
-		
-	} else {
-		if (document.exitFullscreen) {
-			if (force === true) return;
-			document.exitFullscreen();
-			if (loadedPlugins['RoundCornerNCM']) {
-				betterncm.app.setRoundedCorner(true);
-			}
-			document.body.classList.remove('rnp-full-screen');
-			document.querySelector('.rnp-full-screen-button')?.setAttribute('title', '全屏');
-		}
+const applyFullScreenState = (active) => {
+	document.documentElement.classList.toggle('rnp-full-screen', active);
+	document.body.classList.toggle('rnp-full-screen', active);
+	if (loadedPlugins['RoundCornerNCM']) {
+		betterncm.app.setRoundedCorner(!active);
 	}
+	document.querySelector('.rnp-full-screen-button')?.setAttribute('title', active ? '退出全屏' : '全屏');
 	syncRnpWindowControlState();
-}
+};
+
+const callNativeWinHelper = (method, args = [], timeout = 400) => new Promise((resolve) => {
+	if (typeof channel === 'undefined' || typeof channel?.call !== 'function') {
+		resolve({ ok: false });
+		return;
+	}
+	let settled = false;
+	const finish = (result) => {
+		if (!settled) {
+			settled = true;
+			resolve(result);
+		}
+	};
+	const timer = window.setTimeout(() => finish({ ok: false }), timeout);
+	try {
+		channel.call(method, (value) => {
+			window.clearTimeout(timer);
+			finish({ ok: true, value });
+		}, args);
+	} catch {
+		window.clearTimeout(timer);
+		finish({ ok: false });
+	}
+});
+
+const toggleFullScreen = async (force = null) => {
+	try {
+		const nativeState = await callNativeWinHelper('winhelper.isWindowFullScreen');
+		if (nativeState.ok && typeof nativeState.value === 'boolean') {
+			const current = nativeState.value;
+			const target = force === null ? !current : Boolean(force);
+			if (target !== current) {
+				await callNativeWinHelper('winhelper.setWindowFullScreen', [target]);
+			}
+			applyFullScreenState(target);
+			return;
+		}
+		if (!document.fullscreenElement && force !== false) {
+			await document.documentElement.requestFullscreen();
+		} else if (document.fullscreenElement && force !== true) {
+			await document.exitFullscreen();
+		}
+	} catch (error) {
+		console.warn('Failed to toggle fullscreen', error);
+	}
+};
+
+document.addEventListener('keydown', (event) => {
+	if (event.key === 'Escape' && document.body.classList.contains('rnp-full-screen')) {
+		void toggleFullScreen(false);
+	}
+});
 
 const addFullScreenButton = () => {
 	const fullScreenButton = document.createElement('div');
@@ -3008,7 +3150,12 @@ const addFullScreenButton = () => {
 	document.body.appendChild(fullScreenClock);
 };
 
-document.addEventListener('fullscreenchange', syncRnpWindowControlState);
+document.addEventListener('fullscreenchange', () => {
+	const active = document.fullscreenElement === document.documentElement;
+	if (!document.body.classList.contains('rnp-full-screen') &&
+		!(active && document.body.classList.contains('mq-playing'))) return;
+	applyFullScreenState(active);
+});
 
 new MutationObserver(() => {
 	if (!document.body.classList.contains('mq-playing') && document.body.classList.contains('rnp-full-screen')) {
@@ -3286,6 +3433,8 @@ plugin.onLoad(async (p) => {
 	}
 	resetIdleTimer();
 	document.addEventListener('mousemove', resetIdle);
+	document.addEventListener('pointerdown', resetIdle);
+	document.addEventListener('touchmove', resetIdle, { passive: true });
 	document.addEventListener('mouseout', (e) => {
 		if (e.relatedTarget === null) {
 			setIdle();

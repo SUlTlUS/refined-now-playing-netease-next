@@ -398,6 +398,24 @@ const yrcWordTimeRegexp =
 	/^\((?<time>[0-9]+),(?<duration>[0-9]+),(?<flag>[0-9]+)\)(?<word>[^\(]*)/;
 const timeRegexp = /^\[((?<min>[0-9]+):)?(?<sec>[0-9]+([\.:]([0-9]+))?)\]/;
 const metaTimeRegexp = /^\[((?<min>[0-9]+):)?(?<sec>[0-9]+([\.:]([0-9]+))?)\-(?<discriminator>[0-9]+)\]/; //[00:00.00-1] 作词 : xxx
+// Only display text fragments. Do not render metadata URLs or avatars.
+function readCredit(text: string) {
+	if (!text.startsWith("{")) return null;
+	try {
+		const data = JSON.parse(text);
+		if (!Array.isArray(data.c)) return null;
+		const parts = data.c.map((item: { tx?: unknown } | null) => item?.tx)
+			.filter((part: unknown) => typeof part === "string");
+		if (!parts.length) return null;
+		return {
+			text: parts.join("").trim(),
+			time: typeof data.t === "number" && data.t >= 0 ? data.t : undefined,
+		};
+	} catch {
+		return null;
+	}
+}
+
 export function parsePureLyric(lyric: string): LyricPureLine[] {
 	const result: LyricPureLine[] = [];
 
@@ -419,6 +437,11 @@ export function parsePureLyric(lyric: string): LyricPureLine[] {
 			}
 		}
 		lyric = lyric.trim();
+		const credit = readCredit(lyric);
+		if (credit) {
+			lyric = credit.text;
+			if (!timestamps.length && credit.time !== undefined) timestamps.push(credit.time);
+		}
 		for (const time of timestamps) {
 			result.push({
 				time,
@@ -446,7 +469,7 @@ export function parseUnsyncedLyrics(lyric: string): LyricPureLine[] {
 		}
 		result.push({
 			time: 999999999,
-			lyric,
+			lyric: readCredit(lyric)?.text ?? lyric,
 			unsynced: true,
 		});
 	}
@@ -467,11 +490,22 @@ export function parsePureDynamicLyric(lyric: string): LyricLine[] {
 	// 解析逐词歌词
 	for (const line of lyric.trim().split("\n")) {
 		let tmp = line.trim();
+		const credit = readCredit(tmp);
+		if (credit?.time !== undefined) {
+			result.push({ time: credit.time, duration: 0, originalLyric: credit.text });
+			continue;
+		}
 		const lineMatches = tmp.match(yrcLineRegexp);
 		if (lineMatches) {
 			const time = parseInt(lineMatches.groups?.time || "0");
 			const duration = parseInt(lineMatches.groups?.duration || "0");
 			tmp = lineMatches.groups?.line || "";
+			// Decode before word splitting strips spaces or interprets parentheses in names.
+			const embeddedCredit = readCredit(tmp.replace(/^\(\d+,\d+,\d+\)/, "").trim());
+			if (embeddedCredit) {
+				result.push({ time, duration, originalLyric: embeddedCredit.text });
+				continue;
+			}
 			const words: DynamicLyricWord[] = [];
 			while (tmp.length > 0) {
 				const wordMatches = tmp.match(yrcWordTimeRegexp);

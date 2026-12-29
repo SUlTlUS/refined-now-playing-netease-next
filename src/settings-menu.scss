@@ -88,6 +88,10 @@
 	//height: 38px;
 	overflow: hidden;
 	transition: all .3s ease;
+	&.disabled {
+		opacity: .35;
+		pointer-events: none;
+	}
 }
 .rnp-slider-label {
 	margin-bottom: 12px;

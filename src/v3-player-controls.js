@@ -2,6 +2,10 @@ import {
 	AUDIO_QUALITY_TYPES,
 	appendRegisterCall,
 	getCurrentAudioQuality,
+	getCurrentProgressFromDom,
+	getInitialVolume,
+	subscribeVolume,
+	getNCMStore,
 	getIsPlayingFromPlayStateEvent,
 	getCurrentPlayMode,
 	getFavoriteButton,
@@ -19,6 +23,8 @@ import {
 	jumpToAdjacentTrack,
 	PLAY_MODES,
 	removeRegisterCall,
+	seekPlayingPosition,
+	subscribeSeek,
 } from './ncm-compat.js';
 import { createPortal } from 'react-dom';
 import { ProgressbarPreview } from './progressbar-preview.js';
@@ -46,20 +52,6 @@ const normalizeNumber = (value) => {
 };
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-
-const normalizeVolumeValue = (value) => {
-	const numericValue = Number(value);
-	if (!Number.isFinite(numericValue)) {
-		return null;
-	}
-	if (numericValue >= 0 && numericValue <= 1) {
-		return numericValue;
-	}
-	if (numericValue > 1 && numericValue <= 100) {
-		return numericValue / 100;
-	}
-	return null;
-};
 
 const formatTime = (value) => {
 	const totalSeconds = Math.max(0, Math.floor(normalizeNumber(value)));
@@ -98,8 +90,20 @@ const getDurationFromPlayingSong = () => {
 	return 0;
 };
 
-const getCurrentProgressFromPlayer = () => {
+const getCurrentProgressFromPlayer = (duration = 0) => {
+	const resolvedDuration = normalizeNumber(duration) > 0 ? normalizeNumber(duration) : getDurationFromPlayingSong();
+	const domProgress = getCurrentProgressFromDom(resolvedDuration);
+	if (domProgress !== null && Number.isFinite(domProgress)) {
+		return domProgress;
+	}
+
 	const playingSong = getPlayingSong();
+	const trialStart = normalizeNumber(playingSong?.freeTrialInfo?.start);
+	const restoredCurrent = normalizeNumber(playingSong?.restoreResource?.current);
+	if (restoredCurrent > 0) {
+		return restoredCurrent + Math.max(0, trialStart);
+	}
+
 	const progressCandidates = [
 		playingSong?.progress,
 		playingSong?.playProgress,
@@ -119,67 +123,21 @@ const getCurrentProgressFromPlayer = () => {
 	return 0;
 };
 
-const getCurrentVolumeFromPlayer = () => {
-	try {
-		const playerSettings = JSON.parse(localStorage.getItem('NM_SETTING_PLAYER') || '{}');
-		const volume = [
-			playerSettings?.volume,
-			playerSettings?.vol,
-			playerSettings?.volumeValue,
-		].map(normalizeVolumeValue).find((candidate) => candidate !== null);
-		if (volume !== undefined) {
-			return volume;
-		}
-	} catch (error) {
-		console.debug('Failed to read NM_SETTING_PLAYER.volume', error);
-	}
-
-	return null;
-};
-
-const getInitialVolume = () => {
-	const volume = getCurrentVolumeFromPlayer();
-	if (volume !== null) {
-		return volume;
-	}
-
-	return 0.5;
-};
-
-const getVolumeFromEventArgs = (...args) => {
-	for (const arg of [...args].reverse()) {
-		const directVolume = normalizeVolumeValue(arg);
-		if (directVolume !== null) {
-			return directVolume;
-		}
-
-		if (arg && typeof arg === 'object') {
-			const nestedVolume = [
-				arg.volume,
-				arg.vol,
-				arg.value,
-				arg.currentVolume,
-			].map(normalizeVolumeValue).find((candidate) => candidate !== null);
-			if (nestedVolume !== undefined) {
-				return nestedVolume;
-			}
-		}
-	}
-
-	return null;
-};
-
 const genAudioPlayerCommand = (audioId, command) => {
 	return `${audioId}|${command}|${Math.random().toString(36).slice(2, 8)}`;
 };
 
 const seekToProgress = (songId, progress) => {
+	const normalizedProgress = Math.max(0, normalizeNumber(progress));
+	if (seekPlayingPosition(normalizedProgress)) {
+		return;
+	}
+
 	const normalizedSongId = String(songId || getPlayingSongId() || '').trim();
 	if (!normalizedSongId) {
 		return;
 	}
 
-	const normalizedProgress = Math.max(0, normalizeNumber(progress));
 	if (hasLegacyAdapter()) {
 		legacyNativeCmder._envAdapter.callAdapter('audioplayer.seek', () => {}, [
 			normalizedSongId,
@@ -432,6 +390,14 @@ const svgToMarkup = (svg) => (
 );
 
 const AUDIO_QUALITY_ICON_MAP = {
+	[AUDIO_QUALITY_TYPES.NORMAL]: { label: '标准' },
+	[AUDIO_QUALITY_TYPES.HIGH]: { label: '极高' },
+	[AUDIO_QUALITY_TYPES.LOCAL]: { label: '本地' },
+	[AUDIO_QUALITY_TYPES.CLOUD]: { label: '网盘' },
+	[AUDIO_QUALITY_TYPES.JYEFFECT]: { label: '高清臻音' },
+	[AUDIO_QUALITY_TYPES.JYMASTER]: { label: '超清母带' },
+	[AUDIO_QUALITY_TYPES.SKY]: { label: '沉浸声' },
+	[AUDIO_QUALITY_TYPES.VIVID]: { label: '全景声' },
 	[AUDIO_QUALITY_TYPES.LOSSLESS]: {
 		label: 'Lossless',
 		markup: svgToMarkup(`
@@ -508,12 +474,14 @@ const AudioQualityTag = (props) => {
 			aria-label={asset?.label}
 			title={asset?.label}
 		>
-			{asset ? (
+			{asset?.markup ? (
 				<span
 					className="rnp-audio-quality-icon"
 					aria-hidden="true"
 					dangerouslySetInnerHTML={{ __html: asset.markup }}
 				/>
+			) : asset?.label ? (
+				<span className="rnp-audio-quality-label">{asset.label}</span>
 			) : null}
 		</div>
 	);
@@ -619,27 +587,63 @@ export function V3PlayerControls(props) {
 	const pageOpen = useRnpLyricPageOpen();
 	const [songId, setSongId] = useState(getPlayingSongId());
 	const [isPlaying, setIsPlaying] = useState(isPlayerPlaying());
-	const [duration, setDuration] = useState(getDurationFromPlayingSong());
-	const [progress, setProgress] = useState(getCurrentProgressFromPlayer());
-	const [sliderValue, setSliderValue] = useState(getCurrentProgressFromPlayer());
-	const [volume, setVolume] = useState(getInitialVolume());
+	const [duration, setDuration] = useState(getDurationFromPlayingSong);
+	const [progress, setProgress] = useState(() => getCurrentProgressFromPlayer());
+	const [sliderValue, setSliderValue] = useState(() => getCurrentProgressFromPlayer());
+	const [volume, setVolume] = useState(getInitialVolume);
 	const [playMode, setPlayMode] = useState(getCurrentPlayMode());
-	const [audioQuality, setAudioQuality] = useState(getCurrentAudioQuality());
+	const [audioQuality, setAudioQuality] = useState(getCurrentAudioQuality);
 	const [isFavorite, setIsFavorite] = useState(isCurrentSongLiked());
 	const [isDragging, setIsDragging] = useState(false);
 	const [progressPreviewAnchor, setProgressPreviewAnchor] = useState(null);
 	const dragValueRef = useRef(sliderValue);
+	const progressRef = useRef(progress);
+	const lastKnownProgressRef = useRef({ songId, progress });
 	const isDraggingRef = useRef(false);
 	const isVolumeDraggingRef = useRef(false);
+	const durationRef = useRef(duration);
+	const syncProgressValue = (nextProgress, targetSongId = '') => {
+		const normalizedProgress = Math.max(0, normalizeNumber(nextProgress));
+		progressRef.current = normalizedProgress;
+		const resolvedSongId = String(targetSongId || getPlayingSongId() || '').trim();
+		if (resolvedSongId) {
+			lastKnownProgressRef.current = { songId: resolvedSongId, progress: normalizedProgress };
+		}
+		setProgress(normalizedProgress);
+		if (!isDraggingRef.current) {
+			setSliderValue(normalizedProgress);
+			dragValueRef.current = normalizedProgress;
+		}
+	};
+	const syncOuterProgress = ({ allowZero = false } = {}) => {
+		if (isDraggingRef.current) {
+			return;
+		}
+		const nextProgress = getCurrentProgressFromDom(durationRef.current);
+		if (nextProgress === null || !Number.isFinite(nextProgress)) {
+			return;
+		}
+		if (!allowZero && nextProgress <= 0) {
+			return;
+		}
+		if (Math.abs(nextProgress - progressRef.current) >= 0.5) {
+			syncProgressValue(nextProgress);
+		}
+	};
 	const syncAccessoryState = () => {
 		setPlayMode(getCurrentPlayMode());
 		setAudioQuality(getCurrentAudioQuality());
 		setIsFavorite(isCurrentSongLiked());
+		syncOuterProgress();
+	};
+	const accessoryTimers = useRef([]);
+	const clearAccessoryTimers = () => {
+		accessoryTimers.current.forEach((timer) => window.clearTimeout(timer));
+		accessoryTimers.current = [];
 	};
 	const syncAccessoryStateSoon = () => {
-		[80, 180, 360, 700].forEach((delay) => {
-			window.setTimeout(syncAccessoryState, delay);
-		});
+		clearAccessoryTimers();
+		accessoryTimers.current = [80, 180, 360, 700].map((delay) => window.setTimeout(syncAccessoryState, delay));
 	};
 
 	useEffect(() => {
@@ -647,9 +651,35 @@ export function V3PlayerControls(props) {
 	}, [isDragging]);
 
 	useEffect(() => {
+		progressRef.current = progress;
+	}, [progress]);
+
+	useEffect(() => {
+		durationRef.current = duration;
+	}, [duration]);
+
+	useEffect(() => subscribeSeek((seconds, nextSongId) => {
+		const resolvedSongId = String(nextSongId || getPlayingSongId() || '').trim();
+		if (resolvedSongId) {
+			setSongId(resolvedSongId);
+		}
+		syncProgressValue(seconds, resolvedSongId);
+	}), []);
+
+	useEffect(() => subscribeVolume(setVolume, () => isVolumeDraggingRef.current), []);
+
+	useEffect(() => {
 		if (!pageOpen) return;
 		const footer = document.querySelector('footer');
 		const observer = new MutationObserver(syncAccessoryState);
+		let quality = getCurrentAudioQuality();
+		const unsubscribe = getNCMStore()?.subscribe(() => {
+			const next = getCurrentAudioQuality();
+			if (quality !== next) {
+				quality = next;
+				setAudioQuality(next);
+			}
+		});
 
 		syncAccessoryState();
 		if (footer) {
@@ -664,6 +694,8 @@ export function V3PlayerControls(props) {
 
 		return () => {
 			observer.disconnect();
+			unsubscribe?.();
+			clearAccessoryTimers();
 			removeRegisterCall('Load', 'audioplayer', syncAccessoryStateSoon);
 		};
 	}, [pageOpen]);
@@ -673,26 +705,39 @@ export function V3PlayerControls(props) {
 		const syncTrackState = () => {
 			const currentSongId = getPlayingSongId();
 			const currentDuration = getDurationFromPlayingSong();
-			const currentProgress = getCurrentProgressFromPlayer();
+			const domProgress = getCurrentProgressFromDom(currentDuration);
+			let currentProgress = 0;
+			if (domProgress !== null && Number.isFinite(domProgress) && domProgress > 0) {
+				currentProgress = domProgress;
+			} else if (lastKnownProgressRef.current.songId === currentSongId && lastKnownProgressRef.current.progress > 0) {
+				currentProgress = lastKnownProgressRef.current.progress;
+			} else {
+				currentProgress = getCurrentProgressFromPlayer(currentDuration);
+			}
 			setSongId(currentSongId);
 			setDuration(currentDuration);
 			setIsPlaying(isPlayerPlaying());
 			setAudioQuality(getCurrentAudioQuality());
 			if (!isDraggingRef.current) {
-				setProgress(currentProgress);
-				setSliderValue(currentProgress);
-				dragValueRef.current = currentProgress;
+				syncProgressValue(currentProgress, currentSongId);
 			}
 		};
-		const syncVolumeState = () => {
-			const currentVolume = getCurrentVolumeFromPlayer();
-			if (currentVolume !== null && !isVolumeDraggingRef.current) {
-				setVolume(currentVolume);
-			}
-		};
-
 		syncTrackState();
-		syncVolumeState();
+
+		const onFooterSliderInput = () => syncOuterProgress({ allowZero: true });
+		const footer = document.querySelector('footer');
+		const sliderObserver = new MutationObserver(() => syncOuterProgress());
+		const sliderTargets = footer
+			? footer.querySelectorAll('[class*="StyledSliderContainer"], [class*="slider-default"], input[type="range"]')
+			: [];
+		for (const target of sliderTargets) {
+			sliderObserver.observe(target, {
+				attributes: true,
+				attributeFilter: ['style', 'value', 'aria-valuenow'],
+			});
+		}
+		footer?.addEventListener('input', onFooterSliderInput, true);
+		footer?.addEventListener('change', onFooterSliderInput, true);
 
 		const onPlayStateChange = (nextSongId, nextStateId) => {
 			const nextIsPlaying = getIsPlayingFromPlayStateEvent(nextStateId ?? nextSongId);
@@ -706,6 +751,10 @@ export function V3PlayerControls(props) {
 			const normalizedSongId = String(nextSongId || getPlayingSongId() || '').trim();
 			const normalizedProgress = Math.max(0, normalizeNumber(nextProgress));
 			setSongId(normalizedSongId);
+			progressRef.current = normalizedProgress;
+			if (normalizedSongId) {
+				lastKnownProgressRef.current = { songId: normalizedSongId, progress: normalizedProgress };
+			}
 			setProgress(normalizedProgress);
 			setDuration((currentDuration) => {
 				const resolvedDuration = getDurationFromPlayingSong();
@@ -717,11 +766,13 @@ export function V3PlayerControls(props) {
 			}
 		};
 
-		const onSongLoad = (nextSongId) => {
+		const onSongLoad = (nextSongId, info) => {
 			const normalizedSongId = String(nextSongId || getPlayingSongId() || '').trim();
-			const resolvedDuration = getDurationFromPlayingSong();
+			const resolvedDuration = normalizeNumber(info?.duration) > 0 ? Number(info.duration) : getDurationFromPlayingSong();
 			setSongId(normalizedSongId);
 			setDuration(resolvedDuration);
+			progressRef.current = 0;
+			lastKnownProgressRef.current = { songId: normalizedSongId, progress: 0 };
 			setProgress(0);
 			setIsPlaying(isPlayerPlaying());
 			setAudioQuality(getCurrentAudioQuality());
@@ -731,27 +782,17 @@ export function V3PlayerControls(props) {
 			}
 		};
 
-		const onVolumeChange = (...args) => {
-			const nextVolume = getVolumeFromEventArgs(...args) ?? getCurrentVolumeFromPlayer();
-			if (nextVolume !== null) {
-				setVolume(nextVolume);
-			}
-		};
-
 		appendRegisterCall('PlayState', 'audioplayer', onPlayStateChange);
 		appendRegisterCall('PlayProgress', 'audioplayer', onPlayProgressChange);
 		appendRegisterCall('Load', 'audioplayer', onSongLoad);
-		appendRegisterCall('Volume', 'audioplayer', onVolumeChange);
-		window.addEventListener('storage', syncVolumeState);
-		const volumeSyncTimer = window.setInterval(syncVolumeState, 700);
 
 		return () => {
+			sliderObserver.disconnect();
+			footer?.removeEventListener('input', onFooterSliderInput, true);
+			footer?.removeEventListener('change', onFooterSliderInput, true);
 			removeRegisterCall('PlayState', 'audioplayer', onPlayStateChange);
 			removeRegisterCall('PlayProgress', 'audioplayer', onPlayProgressChange);
 			removeRegisterCall('Load', 'audioplayer', onSongLoad);
-			removeRegisterCall('Volume', 'audioplayer', onVolumeChange);
-			window.removeEventListener('storage', syncVolumeState);
-			window.clearInterval(volumeSyncTimer);
 		};
 	}, [pageOpen]);
 
@@ -845,7 +886,7 @@ export function V3PlayerControls(props) {
 						<AudioQualityTag quality={audioQuality} />
 						<div>{remainText}</div>
 					</div>
-					{progressPreviewAnchor ? <ProgressbarPreview dom={progressPreviewAnchor} /> : null}
+					{progressPreviewAnchor ? <ProgressbarPreview dom={progressPreviewAnchor} duration={duration} /> : null}
 				</div>
 				<AmlLikePlayControls
 					isPlaying={isPlaying}

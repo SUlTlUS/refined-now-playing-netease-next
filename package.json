@@ -27,6 +27,7 @@
   "description": "RefinedNowPlaying",
   "name": "refined-now-playing",
   "scripts": {
+    "test": "node --test tests/issues.test.cjs",
     "test:local-lyrics": "node --test tests/local-lyrics.cjs",
     "build": "webpack --mode=production --node-env=production",
     "build:dev": "webpack --mode=development",

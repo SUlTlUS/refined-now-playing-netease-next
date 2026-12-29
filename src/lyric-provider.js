@@ -2,7 +2,7 @@
 // Also expose window.currentLyrics for other modules.
 
 import { parseLyric } from './liblyric/index.ts';
-import { cyrb53 } from './utils.js';
+import { cyrb53, getSetting } from './utils.js';
 import { appendRegisterCall, fetchLyricsBySongId, getNCMStore, getPlayingSongId } from './ncm-compat.js';
 import './local-lyrics.js';
 
@@ -13,7 +13,7 @@ const preProcessLyrics = (lyrics) => {
 	const original = (lyrics?.lrc?.lyric ?? '').replace(/\u3000/g, ' ');
 	const translation = lyrics?.ytlrc?.lyric ?? lyrics?.ttlrc?.lyric ?? lyrics?.tlyric?.lyric ?? '';
 	const roma = lyrics?.yromalrc?.lyric ?? lyrics?.romalrc?.lyric ?? '';
-	const dynamic = lyrics?.yrc?.lyric ?? '';
+	const dynamic = original.trim() && getSetting('prefer-line-lyrics', false) ? '' : lyrics?.yrc?.lyric ?? '';
 	const approxLines = original.match(/\[(.*?)\]/g)?.length ?? 0;
 
 	const parsed = parseLyric(
@@ -140,6 +140,7 @@ let currentRawLyricFingerprint = null;
 let currentLyricUpdateToken = Symbol('rnp-lyrics-update');
 let lyricFetchAbortController = null;
 let lastFetchedSongId = '';
+let lastRawLyrics = null;
 let refreshTimer = 0;
 
 const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
@@ -160,6 +161,8 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 	}
 
 	const resolvedSongId = resolveSongId(songID);
+	const activeSongId = getPlayingSongId();
+	if (activeSongId && activeSongId !== resolvedSongId) return false;
 	const lyricFingerprint = buildLyricFingerprint(rawLyrics, resolvedSongId);
 	if (lyricFingerprint === currentRawLyricFingerprint) {
 		return false;
@@ -167,6 +170,7 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 
 	currentRawLyricFingerprint = lyricFingerprint;
 	lastFetchedSongId = resolvedSongId;
+	lastRawLyrics = rawLyrics;
 	const updateToken = Symbol('rnp-lyrics-update');
 	currentLyricUpdateToken = updateToken;
 
@@ -181,7 +185,10 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 			return;
 		}
 
+		const activeSongId = getPlayingSongId();
+		if (activeSongId && activeSongId !== resolvedSongId) return;
 		const lyrics = {
+			songId: resolvedSongId,
 			lyrics: processedLyrics,
 			contributors: {},
 		};
@@ -224,11 +231,6 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 
 		lyrics.hash = `${resolvedSongId}-${cyrb53(processedLyrics.map((line) => line.originalLyric).join('\\'))}`;
 		window.currentLyrics = lyrics;
-		console.group('Update Processed Lyrics');
-		console.log('lyrics', window.currentLyrics.lyrics);
-		console.log('contributors', window.currentLyrics.contributors);
-		console.log('hash', window.currentLyrics.hash);
-		console.groupEnd();
 		document.dispatchEvent(new CustomEvent('lyrics-updated', { detail: window.currentLyrics }));
 	}, 0);
 
@@ -253,7 +255,7 @@ window.rnpDispatchHook = (action) => {
 
 	const rawLyrics = findRawLyricsPayload(action);
 	if (rawLyrics) {
-		emitProcessedLyrics(rawLyrics, resolveSongId());
+		emitProcessedLyrics(rawLyrics, rawLyrics.songId ?? action.payload?.songId ?? action.songId);
 	}
 
 	return action;
@@ -273,11 +275,13 @@ const refreshLyricsFromCurrentSong = async (songID = getPlayingSongId(), { force
 	lyricFetchAbortController = abortController;
 
 	try {
-		const rawLyrics = await window.rnpLocalLyricsBridge.fetchLyrics(
-			resolvedSongId,
-			{ signal: abortController.signal },
-			fetchLyricsBySongId
-		);
+		const rawLyrics = typeof window.rnpLocalLyricsBridge?.fetchLyrics === 'function'
+			? await window.rnpLocalLyricsBridge.fetchLyrics(
+				resolvedSongId,
+				{ signal: abortController.signal },
+				fetchLyricsBySongId
+			)
+			: await fetchLyricsBySongId(resolvedSongId, { signal: abortController.signal });
 		if (abortController.signal.aborted || !rawLyrics || getPlayingSongId() !== resolvedSongId) {
 			return;
 		}
@@ -290,15 +294,53 @@ const refreshLyricsFromCurrentSong = async (songID = getPlayingSongId(), { force
 	}
 };
 
+const clearPreviousLyrics = (songId) => {
+	if (!songId || !lastFetchedSongId || lastFetchedSongId === songId) return;
+	currentLyricUpdateToken = null;
+	currentRawLyricFingerprint = null;
+	lastRawLyrics = null;
+	lastFetchedSongId = '';
+	window.currentLyrics = { songId, lyrics: [], contributors: {}, hash: songId + '-pending' };
+	document.dispatchEvent(new CustomEvent('lyrics-updated', { detail: window.currentLyrics }));
+};
+
 const scheduleLyricsRefresh = (delay = 120, force = false) => {
 	clearTimeout(refreshTimer);
 	refreshTimer = window.setTimeout(() => {
-		refreshLyricsFromCurrentSong(getPlayingSongId(), { force });
+		const songId = getPlayingSongId();
+		clearPreviousLyrics(songId);
+		refreshLyricsFromCurrentSong(songId, { force });
 	}, delay);
 };
 
+document.addEventListener?.('rnp-lyric-format-changed', () => {
+	if (lastRawLyrics && lastFetchedSongId === getPlayingSongId()) {
+		currentRawLyricFingerprint = null;
+		emitProcessedLyrics(lastRawLyrics, lastFetchedSongId);
+	}
+});
+
 appendRegisterCall('Load', 'audioplayer', () => {
+	lyricFetchAbortController?.abort();
 	scheduleLyricsRefresh();
+});
+let unsubscribeTrack;
+window.addEventListener('rnp-lyric-page-opened', () => {
+	unsubscribeTrack?.();
+	let track = getPlayingSongId();
+	unsubscribeTrack = getNCMStore()?.subscribe(() => {
+		const next = getPlayingSongId();
+		if (!next || next === track) return;
+		track = next;
+		clearPreviousLyrics(next);
+		lyricFetchAbortController?.abort();
+		scheduleLyricsRefresh();
+	});
+	scheduleLyricsRefresh(0, true);
+});
+window.addEventListener('rnp-lyric-page-closed', () => {
+	unsubscribeTrack?.();
+	unsubscribeTrack = null;
 });
 
 // The React store and restored playback can become ready after this module loads.
@@ -308,7 +350,7 @@ const attachLyricsStore = () => {
 	if (!store) return false;
 	let previousIdentity = '';
 	const update = () => {
-		const state = store.getState();
+		const state = store.getState?.();
 		const playing = state?.playing;
 		const identity = JSON.stringify([
 			getPlayingSongId(), playing?.trackFileType, playing?.onlineResourceId,
@@ -332,5 +374,3 @@ if (!attachLyricsStore()) {
 		if (attachLyricsStore() || ++attempts >= 40) clearInterval(timer);
 	}, 500);
 }
-
-window.addEventListener('rnp-lyric-page-opened', () => scheduleLyricsRefresh(0, true));

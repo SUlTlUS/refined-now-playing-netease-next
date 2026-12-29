@@ -1,21 +1,48 @@
-.progressbar-preview {
+@use "sass:math";
+
+.progressbar-preview-anchor {
 	position: fixed;
 	z-index: 1000;
+	pointer-events: none;
+	width: 0;
+	height: 0;
+}
+
+.progressbar-preview {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	transform: translateX(-50%);
 	pointer-events: none;
 	font-size: 16px;
 	background-color: #00000044;
 	backdrop-filter: saturate(130%) blur(8px);
 	color: #fff;
-	padding: 10px 15px;
+	width: 0;
+	height: 0;
 	border-radius: 8px;
-	display: flex;
-    flex-direction: column;
-	gap: 8px;
-	&.invisible, &:empty {
+	overflow: hidden;
+	contain: layout paint;
+	transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1), height 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out;
+
+	&.invisible {
 		opacity: 0;
 	}
 
-	> * {
+	.progressbar-preview-content {
+		box-sizing: border-box;
+		width: max-content;
+		padding: 10px 15px;
+	}
+
+	.progressbar-preview-content-body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		animation: progressbar-preview-content-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.progressbar-preview-content-body > * {
 		white-space: nowrap;
 	}
 
@@ -29,8 +56,8 @@
 			&.current {
 				$fade-width: 20;
 				-webkit-mask-image: linear-gradient(to right,
-					rgba(0, 0, 0, 1) #{100 / (200 + $fade-width) * 100%},
-					rgba(0, 0, 0, 0.4) #{(100 + $fade-width) / (200 + $fade-width) * 100%}
+					rgba(0, 0, 0, 1) #{math.div(100, 200 + $fade-width) * 100%},
+					rgba(0, 0, 0, 0.4) #{math.div(100 + $fade-width, 200 + $fade-width) * 100%}
 				);
 				-webkit-mask-size: #{(200 + $fade-width) * 1%} 100%;
 				-webkit-mask-repeat: no-repeat;
@@ -73,6 +100,29 @@
 		gap: 16px;
 	}
 }
+
+@keyframes progressbar-preview-content-in {
+	from {
+		opacity: 0;
+		transform: translateY(3px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.progressbar-preview {
+		transition-duration: 1ms;
+	}
+
+	.progressbar-preview-content-body {
+		animation: none;
+	}
+}
+
 body:not(.enable-progressbar-preview) {
 	.progressbar-preview {
 		display: none;

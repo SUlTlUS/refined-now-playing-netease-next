@@ -21,6 +21,11 @@
 	}
 
 	.rnp-background-blur {
+		inset: -40px;
+		left: -40px;
+		top: -40px;
+		width: calc(100% + 80px);
+		height: calc(100% + 80px);
 		background-position: center;
 		background-repeat: no-repeat;
 		background-size: cover;
@@ -62,9 +67,9 @@
 
 	.rnp-background-fluid {
 		background-size: cover;
-		// transform: scale(1.15);
-		width: calc(100% + 150px);
-		height: calc(100% + 150px);
+		inset: -150px;
+		width: calc(100% + 300px);
+		height: calc(100% + 300px);
 		left: -150px;
 		top: -150px;
 		.rnp-background-fluid-rect {
