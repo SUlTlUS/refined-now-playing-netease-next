@@ -286,17 +286,19 @@ export function Lyrics(props) {
 		//console.log('heightOfItems', heightOfItems.current);
 	}
 	
+	const hasMeasuredContainerRef = useRef(false);
 	const onResize = () => {
 		const container = containerRef.current;
 		if (
 			!container
 			|| document.hidden
-			|| !document.body.classList.contains('rnp-lyric-page-open')
 			|| !container.clientWidth
 			|| !container.clientHeight
+			|| (!document.body.classList.contains('rnp-lyric-page-open') && hasMeasuredContainerRef.current)
 		) {
 			return;
 		}
+		hasMeasuredContainerRef.current = true;
 		shouldTransit.current = false;
 		setContainerHeight(container.clientHeight);
 		setContainerWidth(container.clientWidth);
@@ -314,6 +316,8 @@ export function Lyrics(props) {
 		};
 		const resizeObserver = new ResizeObserver(scheduleResize);
 		resizeObserver.observe(containerRef.current);
+		window.addEventListener('rnp-lyric-page-opened', scheduleResize);
+		scheduleResize();
 		//window.addEventListener("resize", onResize);
 		return () => {
 			//window.removeEventListener("resize", onResize);
@@ -321,12 +325,14 @@ export function Lyrics(props) {
 				cancelAnimationFrame(resizeRafId);
 				resizeRafId = 0;
 			}
+			window.removeEventListener('rnp-lyric-page-opened', scheduleResize);
 			resizeObserver.disconnect();
 		}
 	}, []);
 
 	useEffect(() => {
 		const onRecalc = () => {
+			onResize();
 			setRecalcCounter(+ new Date());
 		}
 		window.addEventListener('recalc-lyrics', onRecalc);
@@ -928,7 +934,7 @@ export function Lyrics(props) {
 						onClick={() => {
 							setOverviewMode(!overviewMode);
 						}}>
-						<svg style={{transform: 'translate(-2px, -2px)'}} xmlns="http://www.w3.org/2000/svg" height="20" width="20"><path d="M4.146 14.854v-1.396h6.792v1.396Zm0-2.937v-1.396h11.729v1.396Zm0-2.959V7.562h11.729v1.396Zm0-2.937V4.625h11.729v1.396Z"/></svg>
+						<svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" height="20" width="20"><path d="M4.146 14.854v-1.396h6.792v1.396Zm0-2.937v-1.396h11.729v1.396Zm0-2.959V7.562h11.729v1.396Zm0-2.937V4.625h11.729v1.396Z"/></svg>
 					</button>
 				}
 				{
@@ -943,7 +949,7 @@ export function Lyrics(props) {
 						onClick={() => {
 							overviewModeSelectAll();
 						}}>
-						<svg style={{transform: 'translate(-1px, 0px)'}} xmlns="http://www.w3.org/2000/svg" height="20" width="20"><path d="M4.583 16.833q-.583 0-.989-.406t-.406-.989h1.395Zm-1.395-3v-1.479h1.395v1.479Zm0-3.083V9.271h1.395v1.479Zm0-3.083V6.188h1.395v1.479Zm0-3.084q0-.583.406-.989t.989-.406v1.395Zm2.874 9.375V6.062h7.896v7.896Zm.126 2.875v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm1.27 7.979h5.104V7.458H7.458Zm1.813 4.271v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm3.083 12.25v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm3.084 12.25v-1.395h1.395q0 .583-.406.989t-.989.406Zm0-3v-1.479h1.395v1.479Zm0-3.083V9.271h1.395v1.479Zm0-3.083V6.188h1.395v1.479Zm0-3.084V3.188q.583 0 .989.406t.406.989Z" transform="scale(0.8)"/></svg>
+						<svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg" height="20" width="20"><path d="M4.583 16.833q-.583 0-.989-.406t-.406-.989h1.395Zm-1.395-3v-1.479h1.395v1.479Zm0-3.083V9.271h1.395v1.479Zm0-3.083V6.188h1.395v1.479Zm0-3.084q0-.583.406-.989t.989-.406v1.395Zm2.874 9.375V6.062h7.896v7.896Zm.126 2.875v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm1.27 7.979h5.104V7.458H7.458Zm1.813 4.271v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm3.083 12.25v-1.395h1.479v1.395Zm0-12.25V3.188h1.479v1.395Zm3.084 12.25v-1.395h1.395q0 .583-.406.989t-.989.406Zm0-3v-1.479h1.395v1.479Zm0-3.083V9.271h1.395v1.479Zm0-3.083V6.188h1.395v1.479Zm0-3.084V3.188q.583 0 .989.406t.406.989Z" transform="scale(0.8)"/></svg>
 					</button>
 				}
 				<div className="rnp-lyrics-switch-btn-divider"/>
@@ -1522,15 +1528,18 @@ function Scrollbar(props) {
 
 	const currentLine = props.scrollingMode ? props.scrollingFocusLine : props.currentLine;
 	const totalSteps = props.nonInterludeToAll.length;
-	const thumbHeight = Math.max(props.containerHeight / totalSteps, 30);
-	const heightOfTrack = props.containerHeight - thumbHeight;
+	const SCROLLBAR_TOP_INSET = 32;
+	const effectiveContainerHeight = props.containerHeight || (scrollbarRef.current?.clientHeight ? scrollbarRef.current.clientHeight + SCROLLBAR_TOP_INSET : 0);
+	const trackHeight = Math.max(effectiveContainerHeight - SCROLLBAR_TOP_INSET, 30);
+	const thumbHeight = Math.max(trackHeight / totalSteps, 30);
+	const heightOfTrack = Math.max(trackHeight - thumbHeight, 0);
 	const perStep = totalSteps > 1 ? heightOfTrack / (totalSteps - 1) : 0;
 	const current = props.allToNonInterlude[currentLine];
 
 	useEffect(() => {
 		const thumb = thumbRef.current;
-		const heightOfTrack = props.containerHeight - thumbHeight;
-		const perStep = heightOfTrack / (totalSteps - 1);
+		const heightOfTrack = Math.max(trackHeight - thumbHeight, 0);
+		const perStep = totalSteps > 1 ? heightOfTrack / (totalSteps - 1) : 0;
 		let dragging = false;
 		let activePointerId = null;
 		let startX, startY, offsetX, offsetY, trackTopY;
@@ -1554,6 +1563,7 @@ function Scrollbar(props) {
 		let lastFocusLine = props.current;
 		const onPointerMove = (e) => {
 			if (!dragging || e.pointerId !== activePointerId) return;
+			if (!(perStep > 0)) return;
 			const diffX = e.clientX - startX;
 			let y = e.clientY - trackTopY - offsetY;
 			if (Math.abs(diffX) > 300) {

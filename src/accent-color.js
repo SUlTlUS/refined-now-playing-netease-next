@@ -139,11 +139,17 @@ export const calcAccentColor = (dom) => {
 	updateAccentColor('rnp-accent-color-shade-2-dark', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 90)).toInt());
 	updateAccentColor('rnp-accent-color-bg-dark', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 20)).toInt());
 
-	updateAccentColor('rnp-accent-color-light', theme.schemes.light.onPrimaryContainer);
-	updateAccentColor('rnp-accent-color-on-primary-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 100)).toInt());
-	updateAccentColor('rnp-accent-color-shade-1-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 25)).toInt());
-	updateAccentColor('rnp-accent-color-shade-2-light', (Hct.from(theme.palettes[variant].hue, theme.palettes[variant].chroma, 15)).toInt());
-	updateAccentColor('rnp-accent-color-bg-light', (Hct.from(theme.palettes.secondary.hue, theme.palettes.secondary.chroma, 90)).toInt());
+	const palette = theme.palettes[variant];
+	const lightChroma = variant === 'tertiary' ? Math.max(palette.chroma, 36) : palette.chroma;
+	const lightAccent = variant === 'tertiary'
+		? Hct.from(palette.hue, lightChroma, 40).toInt()
+		: theme.schemes.light[variant];
+
+	updateAccentColor('rnp-accent-color-light', lightAccent);
+	updateAccentColor('rnp-accent-color-on-primary-light', (Hct.from(palette.hue, lightChroma, 100)).toInt());
+	updateAccentColor('rnp-accent-color-shade-1-light', (Hct.from(palette.hue, lightChroma, 40)).toInt());
+	updateAccentColor('rnp-accent-color-shade-2-light', (Hct.from(palette.hue, lightChroma, 30)).toInt());
+	updateAccentColor('rnp-accent-color-bg-light', (Hct.from(palette.hue, Math.min(palette.chroma, 24), 90)).toInt());
 };
 
 export const recalcAccentColor = () => {

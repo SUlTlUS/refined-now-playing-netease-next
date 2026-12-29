@@ -39,7 +39,7 @@ export const createSettingsMenuController = ({
 				const min = e.target.min;
 				const max = e.target.max;
 				const percent = (value - min) / (max - min);
-				const bg = `linear-gradient(90deg, var(--rnp-accent-color) ${percent * 100}%, #dfe1e422 ${percent * 100}%)`;
+				const bg = `linear-gradient(90deg, var(--rnp-accent-color) ${percent * 100}%, rgba(255, 255, 255, 0.14) ${percent * 100}%)`;
 				if (!isMidSlider) e.target.style.background = bg;
 
 				if (value !== e.target.getAttribute('default')) {

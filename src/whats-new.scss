@@ -21,7 +21,7 @@
 		border: 1px solid rgba(255, 255, 255, 0.12);
 		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 		padding: 25px 30px;
-		border-radius: 10px;
+		border-radius: 14px;
 		animation: rnp-whats-new-model 0.4s ease;
 		min-width: 500px;
 		max-width: 40vw;
@@ -104,7 +104,7 @@
 			.rnp-whats-new-button {
 				color: #fff;
 				background: rgba(255, 255, 255, 0.16);
-				border: none;
+				border: 1px solid rgba(255, 255, 255, 0.12);
 				font-size: 18px;
 				padding: 8px 15px;
 				border-radius: 8px;

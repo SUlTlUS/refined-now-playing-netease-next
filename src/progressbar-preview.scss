@@ -15,12 +15,14 @@
 	transform: translateX(-50%);
 	pointer-events: none;
 	font-size: 16px;
-	background-color: #00000044;
-	backdrop-filter: saturate(130%) blur(8px);
+	background-color: rgba(255, 255, 255, 0.14);
+	backdrop-filter: blur(24px) saturate(1.25);
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
 	color: #fff;
 	width: 0;
 	height: 0;
-	border-radius: 8px;
+	border-radius: 12px;
 	overflow: hidden;
 	contain: layout paint;
 	transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1), height 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out;

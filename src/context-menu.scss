@@ -1,29 +1,36 @@
 .rnp-context-menu {
 	position: fixed;
-	padding: 0;
-	background-color: #00000055;
-	border-radius: 10px;
-	backdrop-filter: blur(10px);
+	padding: 5px;
+	min-width: 160px;
+	background-color: rgba(255, 255, 255, 0.14);
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	box-shadow: 0 12px 28px rgba(0, 0, 0, 0.24);
+	border-radius: 12px;
+	backdrop-filter: blur(28px) saturate(1.25);
 	z-index: 1000;
 	overflow: hidden;
 	.rnp-context-menu-item {
 		display: flex;
-		padding: 13px 18px;
-		color: #fff;
-		transition: background-color 0.15s ease;
+		align-items: center;
+		padding: 9px 12px;
+		border-radius: 7px;
+		color: rgba(255, 255, 255, 0.9);
+		transition: background-color 0.15s ease, color 0.15s ease;
 		white-space: nowrap;
-		font-size: 16px;
+		font-size: 14px;
+		cursor: pointer;
 		&:hover {
-			background-color: #00000055;
+			background-color: rgba(255, 255, 255, 0.14);
+			color: #fff;
 		}
 		.rnp-context-menu-item-icon {
 			margin-right: 10px;
-			opacity: 0.7;
+			opacity: 0.72;
 		}
 	}
 	.rnp-context-menu-devider {
 		height: 1px;
-		background-color: #ffffff22;
-		margin: 0 10px;
+		background-color: rgba(255, 255, 255, 0.1);
+		margin: 4px 8px;
 	}
 }

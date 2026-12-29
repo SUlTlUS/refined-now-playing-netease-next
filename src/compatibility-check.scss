@@ -5,46 +5,59 @@
     right: 0;
     top: 0;
     bottom: 0;
-    background: #00000088;
+    background: rgba(0, 0, 0, 0.55);
     z-index: 2147483647;
+    animation: rnp-compat-mask 0.3s ease;
 		
 	.rnp-compatibility-check {
 		position: fixed;
 		z-index: 2147483648;
-		background: #fff;
-		color: #333;
-		font-size: 16px;
+		background: rgba(24, 24, 28, 0.9);
+		color: rgba(255, 255, 255, 0.92);
+		backdrop-filter: saturate(1.4) blur(20px);
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		font-size: 15px;
 		left: 50%;
 		top: 50%;
 		transform: translate(-50%, -50%);
-		border-radius: 8px;
-		padding: 50px 30px;
+		border-radius: 14px;
+		padding: 28px 32px;
 		overflow-y: auto;
 		width: 500px;
-		box-shadow: 0 10px 20px rgb(0 0 0 / 20%);
-		max-height: 70vh;
+		max-width: calc(100vw - 48px);
+		box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+		max-height: 75vh;
 		box-sizing: border-box;
 	}
 
 	.rnp-compatibility-check::-webkit-scrollbar-thumb {
-		background: #00000033 !important;
+		background: rgba(255, 255, 255, 0.25) !important;
+		border-radius: 999px;
+	}
+	.rnp-compatibility-check::-webkit-scrollbar-track {
+		background: transparent;
 	}
 
 	.rnp-compatibility-check__title h2 {
-		font-size: 30px;
+		font-size: 24px;
 		font-weight: bold;
+		color: #fff;
 	}
 	.rnp-compatibility-check__title h3 {
-		font-size: 22px;
-		font-weight: bold;
-		margin-top: 10px;
-		margin-bottom: 30px;
+		font-size: 16px;
+		font-weight: 500;
+		color: rgba(255, 255, 255, 0.68);
+		margin-top: 6px;
+		margin-bottom: 22px;
 	}
 	.rnp-compatibility-check__content {
 		line-height: 1.8;
+		color: rgba(255, 255, 255, 0.88);
 	}
 	.rnp-compatibility-check__content h1 {
-		font-size: 22px;
+		font-size: 18px;
+		font-weight: 600;
+		color: #fff;
 		margin-top: 20px;
 		margin-bottom: 10px;
 	}
@@ -59,10 +72,10 @@
 		}
 	}
 	p.pass {
-		color: #04aa6d;
+		color: #34d399;
 	}
 	p.warning {
-		color: #cb2027;
+		color: #f87171;
 	}
 
 	li::before {
@@ -70,16 +83,19 @@
 	}
 
 	button {
-		color: #333;
-		padding: 2px 15px;
-		border: none;
-		border-radius: 100px;
-		margin-top: 10px;
-		background: #00000022;
-		margin-right: 5px;
+		color: #fff;
+		padding: 8px 16px;
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		border-radius: 8px;
+		margin-top: 12px;
+		background: rgba(255, 255, 255, 0.14);
+		margin-right: 8px;
+		font-size: 14px;
+		cursor: pointer;
+		transition: background-color 0.18s ease, border-color 0.18s ease;
 	}
 	button:hover {
-		background: #0000002a;
+		background: rgba(255, 255, 255, 0.22);
 	}
 	button[disabled] {
 		pointer-events: none;
@@ -87,7 +103,20 @@
 	}
 	button.finish:not([disabled]) {
 		background: #2ea44f;
+		border-color: transparent;
 		color: #fff;
+		&:hover {
+			background: #36b859;
+		}
+	}
+}
+
+@keyframes rnp-compat-mask {
+	0% {
+		opacity: 0;
+	}
+	100% {
+		opacity: 1;
 	}
 }
 
@@ -96,32 +125,51 @@
 		position: fixed;
 		right: 50px;
 		top: 100px;
-		background: #0006;
-		backdrop-filter: blur(32px);
+		background: rgba(24, 24, 28, 0.88);
+		color: rgba(255, 255, 255, 0.92);
+		backdrop-filter: saturate(1.4) blur(20px);
+		border: 1px solid rgba(255, 255, 255, 0.14);
+		box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
 		z-index: 10000;
 		border-radius: 12px;
-		padding: 15px;
-		font-size: 15px;
+		padding: 16px 18px;
+		font-size: 14px;
 		width: 400px;
 		display: flex;
 		flex-direction: row;
 		align-items: center;
+		gap: 12px;
 	
 		.info > div:first-child {
-			font-size: 1.2em;
-			margin-bottom: 0.5em;
+			font-size: 1.15em;
+			font-weight: 600;
+			color: #fff;
+			margin-bottom: 0.4em;
 		}
 		.info > div:last-child {
 			line-height: 1.5;
+			color: rgba(255, 255, 255, 0.82);
 			strong {
-				color: #fc2;
+				color: #ffd04b;
 			}
 		}
 		.action > button {
-			margin-left: 10px;
+			width: 28px;
+			height: 28px;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			border-radius: 8px;
 			border: none;
-			background: none;
-			font-size: 25px;
+			background: transparent;
+			color: rgba(255, 255, 255, 0.72);
+			font-size: 20px;
+			cursor: pointer;
+			transition: background-color 0.18s ease, color 0.18s ease;
+			&:hover {
+				background: rgba(255, 255, 255, 0.14);
+				color: #fff;
+			}
 		}
 	}
 }
