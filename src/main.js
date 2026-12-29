@@ -6,8 +6,11 @@ import { getSetting, copyTextToClipboard, isPlaceholderCoverUrl } from './utils.
 import { calcAccentColor } from './accent-color.js';
 import {
 	EMPTY_IMAGE_URL,
+	getAdjacentPlayingCoverUrls,
+	getAdjacentPlayingTitles,
 	getCurrentPlayingInfo,
 	normalizeText,
+	preloadAdjacentSongDetails,
 	requestPlayingSongDetail,
 } from './song-info.js';
 import { Background } from './background.js';
@@ -66,6 +69,320 @@ const PLUGIN_VERSION = String(
 );
 
 let lastCDImage = '';
+let lastCoverSongId = '';
+let coverLoadSeq = 0;
+let pendingCoverUrl = '';
+let coverLoadingTimer = 0;
+let coverFlipAngle = 0;
+let suppressNextCoverFlip = false;
+let adjacentCoverPreloadTimer = 0;
+const preloadedCoverImages = new Map();
+const MAX_PRELOADED_COVERS = 24;
+const faceLoadCleanups = new WeakMap();
+
+const prefersReducedMotion = () => (
+	typeof window !== 'undefined'
+	&& typeof window.matchMedia === 'function'
+	&& window.matchMedia('(prefers-reduced-motion: reduce)').matches
+);
+
+const clearCoverLoadingState = (realCD) => {
+	if (coverLoadingTimer) {
+		clearTimeout(coverLoadingTimer);
+		coverLoadingTimer = 0;
+	}
+	if (realCD) {
+		realCD.classList.remove('loading');
+	}
+};
+
+const clearAdjacentCoverPreloadTimer = () => {
+	if (adjacentCoverPreloadTimer) {
+		clearTimeout(adjacentCoverPreloadTimer);
+		adjacentCoverPreloadTimer = 0;
+	}
+};
+
+const preloadCoverUrl = (url) => {
+	if (!url || isPlaceholderCoverUrl(url)) {
+		return;
+	}
+	const existing = preloadedCoverImages.get(url);
+	if (existing) {
+		// Refresh insertion order for LRU eviction.
+		preloadedCoverImages.delete(url);
+		preloadedCoverImages.set(url, existing);
+		return;
+	}
+	const img = new Image();
+	img.decoding = 'async';
+	img.onload = () => {
+		if (typeof img.decode === 'function') {
+			img.decode().catch(() => {});
+		}
+	};
+	img.onerror = () => {
+		if (preloadedCoverImages.get(url) === img) {
+			preloadedCoverImages.delete(url);
+		}
+	};
+	img.src = url;
+	preloadedCoverImages.set(url, img);
+	while (preloadedCoverImages.size > MAX_PRELOADED_COVERS) {
+		const oldestKey = preloadedCoverImages.keys().next().value;
+		if (!oldestKey) {
+			break;
+		}
+		preloadedCoverImages.delete(oldestKey);
+	}
+};
+
+const scheduleAdjacentCoverPreload = () => {
+	clearAdjacentCoverPreloadTimer();
+	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+		return;
+	}
+	adjacentCoverPreloadTimer = window.setTimeout(() => {
+		adjacentCoverPreloadTimer = 0;
+		if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+			return;
+		}
+		const adjacentTitles = preloadAdjacentSongDetails(2, {
+			onSongDetailLoaded: (songDetail) => {
+				if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+					return;
+				}
+				const detailName = normalizeText(songDetail?.name);
+				if (detailName) {
+					prewarmAdjacentTitleLayouts([detailName]);
+				}
+				const detailCover = normalizeText(songDetail?.al?.picUrl ?? songDetail?.album?.picUrl);
+				if (detailCover) {
+					preloadCoverUrl(applyAlbumImageSize(detailCover));
+				}
+			},
+		});
+		prewarmAdjacentTitleLayouts(adjacentTitles.length > 0 ? adjacentTitles : getAdjacentPlayingTitles(2));
+		const urls = getAdjacentPlayingCoverUrls(2);
+		for (const url of urls) {
+			preloadCoverUrl(url);
+		}
+	}, 120);
+};
+
+let lastTrackDirection = { direction: 1, at: 0 };
+if (typeof document !== 'undefined') {
+	document.addEventListener('rnp-track-direction', (event) => {
+		const direction = Number(event?.detail?.direction) < 0 ? -1 : 1;
+		lastTrackDirection = { direction, at: Date.now() };
+	});
+}
+
+const consumeCoverFlipDirection = () => {
+	if (Date.now() - lastTrackDirection.at <= 4000) {
+		const { direction } = lastTrackDirection;
+		lastTrackDirection.at = 0;
+		return direction;
+	}
+	return 1;
+};
+
+const scheduleCoverLoadingState = (realCD, seq) => {
+	if (coverLoadingTimer) {
+		clearTimeout(coverLoadingTimer);
+		coverLoadingTimer = 0;
+	}
+	if (!realCD) {
+		return;
+	}
+	coverLoadingTimer = window.setTimeout(() => {
+		coverLoadingTimer = 0;
+		if (seq === coverLoadSeq && !document.hidden && document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+			realCD.classList.add('loading');
+		}
+	}, 300);
+};
+
+const commitCoverMetadata = (imgEl, url) => {
+	if (!url || url === lastCDImage) {
+		return;
+	}
+	lastCDImage = url;
+	if (!isPlaceholderCoverUrl(url) && imgEl.naturalWidth > 1) {
+		document.body.dataset.rnpCoverUrl = url;
+		document.dispatchEvent(new CustomEvent('rnp-cover-change', { detail: { url } }));
+	}
+	calcAccentColor(imgEl);
+};
+
+const getCoverFaces = (cdin, fallbackFrontImg = null) => {
+	const faceA = cdin?.querySelector('.cdimg img') ?? fallbackFrontImg ?? document.querySelector('.n-single .cdimg img');
+	const faceB = cdin?.querySelector('.cdimg-flip-back img') ?? null;
+	if (!faceB) {
+		return { activeImg: faceA, inactiveImg: null };
+	}
+	const isFaceBActive = (Math.abs(Math.round(coverFlipAngle / 180)) % 2) === 1;
+	return isFaceBActive
+		? { activeImg: faceB, inactiveImg: faceA }
+		: { activeImg: faceA, inactiveImg: faceB };
+};
+
+const detachFaceLoad = (imgEl) => {
+	if (!imgEl) {
+		return;
+	}
+	const prev = faceLoadCleanups.get(imgEl);
+	if (prev) {
+		faceLoadCleanups.delete(imgEl);
+		prev();
+	}
+};
+
+const bindFaceLoad = (imgEl, seq, onLoaded, onError) => {
+	if (!imgEl) {
+		return;
+	}
+	detachFaceLoad(imgEl);
+	let done = false;
+	let timer = 0;
+	const cleanup = () => {
+		if (done) {
+			return;
+		}
+		done = true;
+		if (timer) {
+			clearTimeout(timer);
+			timer = 0;
+		}
+		imgEl.removeEventListener('load', handleLoad);
+		imgEl.removeEventListener('error', handleError);
+		if (faceLoadCleanups.get(imgEl) === cleanup) {
+			faceLoadCleanups.delete(imgEl);
+		}
+	};
+	const handleLoad = () => {
+		cleanup();
+		if (seq === coverLoadSeq) {
+			onLoaded?.();
+		}
+	};
+	const handleError = () => {
+		cleanup();
+		if (seq === coverLoadSeq) {
+			onError?.();
+		}
+	};
+	timer = window.setTimeout(handleError, 5000);
+	faceLoadCleanups.set(imgEl, cleanup);
+	imgEl.addEventListener('load', handleLoad);
+	imgEl.addEventListener('error', handleError);
+};
+
+const applyCoverUrl = (coverImage, targetUrl, songId = '') => {
+	const nextUrl = targetUrl || EMPTY_IMAGE_URL;
+	const cdin = coverImage.closest('.cdin');
+	const realCD = coverImage.closest('.cdimg');
+	const { activeImg, inactiveImg } = getCoverFaces(cdin, coverImage);
+
+	if (activeImg && nextUrl === lastCDImage && activeImg.getAttribute('src') === nextUrl) {
+		suppressNextCoverFlip = false;
+		if (songId) {
+			lastCoverSongId = songId;
+		}
+		scheduleAdjacentCoverPreload();
+		return;
+	}
+
+	const shouldFlip = (
+		!suppressNextCoverFlip
+		&& getSetting('cover-flip-animation', true)
+		&& !document.hidden
+		&& document.body.classList.contains(RNP_PAGE_OPEN_CLASS)
+		&& !prefersReducedMotion()
+		&& Boolean(cdin && inactiveImg)
+		&& Boolean(lastCDImage)
+		&& !isPlaceholderCoverUrl(lastCDImage)
+		&& !isPlaceholderCoverUrl(nextUrl)
+		&& nextUrl !== lastCDImage
+		&& !(songId && lastCoverSongId && songId === lastCoverSongId)
+	);
+	suppressNextCoverFlip = false;
+
+	if (!shouldFlip) {
+		const seq = ++coverLoadSeq;
+		pendingCoverUrl = '';
+		clearCoverLoadingState(realCD);
+		if (songId) {
+			lastCoverSongId = songId;
+		}
+		const targetImg = activeImg || coverImage;
+		detachFaceLoad(targetImg);
+		targetImg.classList.remove('is-loading');
+		if (targetImg.getAttribute('src') !== nextUrl) {
+			targetImg.setAttribute('src', nextUrl);
+		}
+		if (targetImg.complete && targetImg.naturalWidth > 0) {
+			commitCoverMetadata(targetImg, nextUrl);
+		} else {
+			scheduleCoverLoadingState(realCD, seq);
+			bindFaceLoad(
+				targetImg,
+				seq,
+				() => {
+					clearCoverLoadingState(realCD);
+					if (targetImg.naturalWidth > 0) {
+						commitCoverMetadata(targetImg, nextUrl);
+					}
+				},
+				() => {
+					clearCoverLoadingState(realCD);
+				}
+			);
+		}
+		scheduleAdjacentCoverPreload();
+		return;
+	}
+
+	const seq = ++coverLoadSeq;
+	pendingCoverUrl = nextUrl;
+	clearCoverLoadingState(realCD);
+	if (songId) {
+		lastCoverSongId = songId;
+	}
+
+	detachFaceLoad(inactiveImg);
+	if (inactiveImg.getAttribute('src') !== nextUrl) {
+		inactiveImg.setAttribute('src', nextUrl);
+	}
+	if (inactiveImg.complete && inactiveImg.naturalWidth > 0) {
+		inactiveImg.classList.remove('is-loading');
+		pendingCoverUrl = '';
+		commitCoverMetadata(inactiveImg, nextUrl);
+	} else {
+		inactiveImg.classList.add('is-loading');
+		bindFaceLoad(
+			inactiveImg,
+			seq,
+			() => {
+				inactiveImg.classList.remove('is-loading');
+				pendingCoverUrl = '';
+				if (inactiveImg.naturalWidth > 0) {
+					commitCoverMetadata(inactiveImg, nextUrl);
+				}
+			},
+			() => {
+				inactiveImg.classList.remove('is-loading');
+				pendingCoverUrl = '';
+			}
+		);
+	}
+
+	const direction = consumeCoverFlipDirection();
+	coverFlipAngle += direction * 180;
+	cdin.style.transform = `rotateY(${coverFlipAngle}deg)`;
+	scheduleAdjacentCoverPreload();
+};
+
 const updateCDImage = () => {
 	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
 		return;
@@ -73,31 +390,25 @@ const updateCDImage = () => {
 	if (!document.querySelector('.g-single')) {
 		return;
 	}
-	
-	const imgDom = document.querySelector('.n-single .cdimg img');
-	if (!imgDom) {
+
+	const cdin = document.querySelector('.n-single .cdin');
+	const { activeImg } = getCoverFaces(cdin);
+	if (!activeImg) {
 		return;
 	}
 
 	const realCD = document.querySelector('.n-single .cdimg');
 
-	const update = () => {
-		const cdImage = imgDom.currentSrc || imgDom.src;
-		if (cdImage === lastCDImage) {
-			return;
+	if (activeImg.complete) {
+		const cdImage = activeImg.currentSrc || activeImg.src;
+		if (activeImg.naturalWidth > 1) {
+			commitCoverMetadata(activeImg, cdImage);
 		}
-		lastCDImage = cdImage;
-		if (!isPlaceholderCoverUrl(cdImage) && imgDom.naturalWidth > 1) {
-			document.dispatchEvent(new CustomEvent('rnp-cover-change', { detail: { url: cdImage } }));
+		if (!pendingCoverUrl) {
+			clearCoverLoadingState(realCD);
 		}
-		calcAccentColor(imgDom);
-	}
-
-	if (imgDom.complete) {
-		update();
-		realCD.classList.remove('loading');
-	} else {
-		realCD.classList.add('loading');
+	} else if (!pendingCoverUrl) {
+		scheduleCoverLoadingState(realCD, coverLoadSeq);
 	}
 }
 	
@@ -106,21 +417,50 @@ const updateCDImage = () => {
 let lastTitle = "";
 const TITLE_MAX_FONT_SIZE = 52;
 const TITLE_MIN_FONT_SIZE = 22;
-const recalculateTitleSize = (forceRefresh = false) => {
-	const title = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title`)
-		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title');
-	if (!title) {
-		return;
+const MAX_TITLE_LAYOUT_CACHE = 48;
+const titleLayoutCache = new Map();
+
+const getTitleLayoutCacheKey = (text, targetWidth, maxThreshold, fontFamily) => (
+	`${text}\u001f${targetWidth}\u001f${Math.round(maxThreshold)}\u001f${fontFamily}`
+);
+
+const getCachedTitleLayout = (key) => {
+	if (!titleLayoutCache.has(key)) {
+		return null;
 	}
-	if (title.innerText === lastTitle && !forceRefresh) {
-		return;
+	const entry = titleLayoutCache.get(key);
+	titleLayoutCache.delete(key);
+	titleLayoutCache.set(key, entry);
+	return entry;
+};
+
+const setCachedTitleLayout = (key, entry) => {
+	if (titleLayoutCache.has(key)) {
+		titleLayoutCache.delete(key);
 	}
-	lastTitle = title.innerText;
-	const titleContainer = title.querySelector('.name');
-	const text = title.querySelector('.name-inner')?.textContent ?? titleContainer?.textContent ?? title.innerText;
-	if (!titleContainer || !text.trim()) {
-		return;
+	titleLayoutCache.set(key, entry);
+	while (titleLayoutCache.size > MAX_TITLE_LAYOUT_CACHE) {
+		const oldestKey = titleLayoutCache.keys().next().value;
+		if (!oldestKey) {
+			break;
+		}
+		titleLayoutCache.delete(oldestKey);
 	}
+};
+
+const computeTitleLayout = (text, targetWidth, maxThreshold, referenceEl) => {
+	const resolvedText = String(text ?? '').replace(/\u00a0/g, ' ').trim();
+	if (!resolvedText || !targetWidth || targetWidth <= 0) {
+		return null;
+	}
+	const computedStyle = window.getComputedStyle(referenceEl);
+	const fontFamily = computedStyle.fontFamily || 'sans-serif';
+	const cacheKey = getTitleLayoutCacheKey(resolvedText, targetWidth, maxThreshold, fontFamily);
+	const cached = getCachedTitleLayout(cacheKey);
+	if (cached) {
+		return cached;
+	}
+
 	const testDiv = document.createElement('div');
 	testDiv.style.position = 'absolute';
 	testDiv.style.top = '-9999px';
@@ -129,19 +469,11 @@ const recalculateTitleSize = (forceRefresh = false) => {
 	testDiv.style.height = 'auto';
 	testDiv.style.whiteSpace = 'nowrap';
 	testDiv.style.fontWeight = '700';
-	testDiv.innerText = text;
+	testDiv.style.fontFamily = fontFamily;
+	testDiv.textContent = resolvedText;
 	document.body.appendChild(testDiv);
 
-	const maxThreshold = Math.max(Math.min(document.body.clientHeight * 0.045, TITLE_MAX_FONT_SIZE), 34);
-	const minThreshold = TITLE_MIN_FONT_SIZE;
-	const targetWidth = titleContainer.clientWidth || title.clientWidth;
-
-	if (targetWidth == 0) {
-		document.body.removeChild(testDiv);
-		return;
-	}
-
-	let l = minThreshold;
+	let l = TITLE_MIN_FONT_SIZE;
 	let r = Math.ceil(maxThreshold) + 1;
 	while (l < r) {
 		const mid = Math.floor((l + r) / 2);
@@ -153,10 +485,87 @@ const recalculateTitleSize = (forceRefresh = false) => {
 			r = mid;
 		}
 	}
-	const fontSize = Math.max(Math.min(l - 1, maxThreshold), minThreshold);
+	const fontSize = Math.max(Math.min(l - 1, maxThreshold), TITLE_MIN_FONT_SIZE);
+	testDiv.style.fontSize = `${fontSize}px`;
+	const innerWidth = testDiv.getBoundingClientRect().width;
+	let shouldWrapTwoLines = false;
+	let shouldScroll = false;
+
+	if ((innerWidth - targetWidth) > 1) {
+		testDiv.style.width = `${targetWidth}px`;
+		testDiv.style.lineHeight = '1.28';
+		testDiv.style.whiteSpace = 'normal';
+		testDiv.style.wordBreak = 'break-word';
+		testDiv.style.overflowWrap = 'anywhere';
+		const wrappedHeight = testDiv.getBoundingClientRect().height;
+		const lineHeight = fontSize * 1.28;
+		if (wrappedHeight <= lineHeight * 2.25) {
+			shouldWrapTwoLines = true;
+		} else {
+			shouldScroll = true;
+		}
+	}
+
 	document.body.removeChild(testDiv);
-	(document.getElementById(RNP_VIEW_ID) ?? document.documentElement).style.setProperty('--rnp-title-font-size', `${fontSize}px`);
-	requestAnimationFrame(calcTitleScroll);
+	const entry = {
+		fontSize,
+		innerWidth,
+		shouldWrapTwoLines,
+		shouldScroll,
+	};
+	setCachedTitleLayout(cacheKey, entry);
+	return entry;
+};
+
+const prewarmAdjacentTitleLayouts = (titles) => {
+	if (!Array.isArray(titles) || titles.length === 0) {
+		return;
+	}
+	const title = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title`)
+		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title');
+	const titleContainer = title?.querySelector('.name');
+	if (!title || !titleContainer) {
+		return;
+	}
+	const targetWidth = titleContainer.clientWidth || title.clientWidth;
+	if (!targetWidth) {
+		return;
+	}
+	const maxThreshold = Math.max(Math.min(document.body.clientHeight * 0.045, TITLE_MAX_FONT_SIZE), 34);
+	const titleInnerEl = title.querySelector('.name-inner') ?? titleContainer;
+	for (const text of titles) {
+		computeTitleLayout(text, targetWidth, maxThreshold, titleInnerEl);
+	}
+};
+
+const recalculateTitleSize = (forceRefresh = false) => {
+	const title = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title`)
+		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title');
+	if (!title) {
+		return false;
+	}
+	if (title.innerText === lastTitle && !forceRefresh) {
+		return true;
+	}
+	lastTitle = title.innerText;
+	const titleContainer = title.querySelector('.name');
+	const text = title.querySelector('.name-inner')?.textContent ?? titleContainer?.textContent ?? title.innerText;
+	if (!titleContainer || !text.trim()) {
+		return false;
+	}
+	const titleInnerEl = title.querySelector('.name-inner') ?? titleContainer;
+	const maxThreshold = Math.max(Math.min(document.body.clientHeight * 0.045, TITLE_MAX_FONT_SIZE), 34);
+	const targetWidth = titleContainer.clientWidth || title.clientWidth;
+	if (targetWidth == 0) {
+		return false;
+	}
+	const layout = computeTitleLayout(text, targetWidth, maxThreshold, titleInnerEl);
+	if (!layout) {
+		return false;
+	}
+	(document.getElementById(RNP_VIEW_ID) ?? document.documentElement).style.setProperty('--rnp-title-font-size', `${layout.fontSize}px`);
+	calcTitleScroll(layout);
+	return true;
 }
 const verticalAlignMiddleController = document.createElement('style');
 verticalAlignMiddleController.innerHTML = '';
@@ -175,6 +584,7 @@ window.addEventListener('resize', () => {
 		}
 		recalculateTitleSize(true);
 		applyV3LyricPageAlignment();
+		scheduleAdjacentCoverPreload();
 		if (pendingResizeFlipSnapshot) {
 			const snapshot = pendingResizeFlipSnapshot;
 			pendingResizeFlipSnapshot = null;
@@ -248,7 +658,37 @@ const measureTitleTextWidth = (referenceElement, text) => {
 	document.body.removeChild(measureSpan);
 	return measuredWidth;
 };
-const calcTitleScroll = () => {
+const measureWrappedTitleHeight = (referenceElement, text, maxWidth) => {
+	const resolvedText = String(text ?? '').replace(/\u00a0/g, ' ').trim();
+	if (!referenceElement || !resolvedText || !maxWidth || maxWidth <= 0) {
+		return 0;
+	}
+
+	const computedStyle = window.getComputedStyle(referenceElement);
+	const measureDiv = document.createElement('div');
+	measureDiv.textContent = resolvedText;
+	measureDiv.style.position = 'absolute';
+	measureDiv.style.left = '-99999px';
+	measureDiv.style.top = '-99999px';
+	measureDiv.style.visibility = 'hidden';
+	measureDiv.style.pointerEvents = 'none';
+	measureDiv.style.width = `${maxWidth}px`;
+	measureDiv.style.font = computedStyle.font;
+	measureDiv.style.fontSize = computedStyle.fontSize;
+	measureDiv.style.fontWeight = computedStyle.fontWeight;
+	measureDiv.style.fontFamily = computedStyle.fontFamily;
+	measureDiv.style.letterSpacing = computedStyle.letterSpacing;
+	measureDiv.style.textTransform = computedStyle.textTransform;
+	measureDiv.style.lineHeight = '1.28';
+	measureDiv.style.whiteSpace = 'normal';
+	measureDiv.style.wordBreak = 'break-word';
+	measureDiv.style.overflowWrap = 'anywhere';
+	document.body.appendChild(measureDiv);
+	const measuredHeight = measureDiv.getBoundingClientRect().height;
+	document.body.removeChild(measureDiv);
+	return measuredHeight;
+};
+const calcTitleScroll = (cachedLayout = null) => {
 	const titleContainer = document.querySelector(`#${RNP_VIEW_ID} .g-singlec-ct .n-single .mn .head .inf .title .name`)
 		?? document.querySelector('.g-single .g-singlec-ct .n-single .mn .head .inf .title .name');
 	if (!titleContainer) {
@@ -257,9 +697,31 @@ const calcTitleScroll = () => {
 	const { titleTrack, titleInner, titleDuplicate } = ensureTitleScrollStructure(titleContainer);
 	const containerWidth = titleContainer.clientWidth;
 	const titleText = titleInner.textContent ?? '';
-	const innerWidth = measureTitleTextWidth(titleInner, titleText);
 	const gap = Math.max(12, Math.min(Math.round(containerWidth * 0.045), 20));
-	const shouldScroll = containerWidth > 0 && (innerWidth - containerWidth) > 1;
+	let innerWidth;
+	let shouldWrapTwoLines = false;
+	let shouldScroll = false;
+
+	if (cachedLayout && Number.isFinite(cachedLayout.innerWidth)) {
+		innerWidth = cachedLayout.innerWidth;
+		shouldWrapTwoLines = Boolean(cachedLayout.shouldWrapTwoLines);
+		shouldScroll = Boolean(cachedLayout.shouldScroll);
+	} else {
+		innerWidth = measureTitleTextWidth(titleInner, titleText);
+		const overflowsOneLine = containerWidth > 0 && (innerWidth - containerWidth) > 1;
+		if (overflowsOneLine) {
+			const computed = window.getComputedStyle(titleInner);
+			const lineHeight = parseFloat(computed.lineHeight) || (parseFloat(computed.fontSize) * 1.28) || 28;
+			const wrappedHeight = measureWrappedTitleHeight(titleInner, titleText, containerWidth);
+			if (wrappedHeight <= lineHeight * 2.25) {
+				shouldWrapTwoLines = true;
+			} else {
+				shouldScroll = true;
+			}
+		}
+	}
+
+	titleContainer.classList.toggle('wrap-two-lines', shouldWrapTwoLines);
 	titleDuplicate.textContent = shouldScroll ? titleText : '';
 	titleContainer.style.setProperty('--scroll-gap', `${gap}px`);
 	if (shouldScroll) {
@@ -335,11 +797,14 @@ const applyV3LyricPageAlignment = () => {
 	}
 
 	const wrap = page.querySelector('.g-singlec-ct .n-single .wrap');
+	const sideEl = page.querySelector('.g-singlec-ct .n-single .rnp-v3-side');
+	const contentEl = page.querySelector('.g-singlec-ct .n-single .content');
 	const coverBlock = page.querySelector('.g-singlec-ct .n-single .sd');
 	if (!wrap || !coverBlock) {
 		return;
 	}
 
+	const prevCoverWidthProp = page.style.getPropertyValue('--rnp-v3-cover-width');
 	page.style.setProperty('--rnp-v3-meta-offset-x', '0px');
 	page.style.setProperty('--rnp-v3-meta-offset-y', '0px');
 	page.style.removeProperty('--rnp-v3-cover-width');
@@ -351,16 +816,29 @@ const applyV3LyricPageAlignment = () => {
 		return;
 	}
 
+	const availableHeight = sideEl?.clientHeight || wrapRect.height;
+	const contentHeight = contentEl ? contentEl.getBoundingClientRect().height : 0;
+	const sideGap = sideEl
+		? (parseFloat(window.getComputedStyle(sideEl).rowGap || window.getComputedStyle(sideEl).gap) || 16)
+		: 16;
+	const maxCoverByHeight = Math.max(140, Math.floor(availableHeight - contentHeight - sideGap));
+	const effectiveCoverWidth = Math.min(coverRect.width, maxCoverByHeight);
+	let nextCoverWidthProp = '';
+	if (effectiveCoverWidth < coverRect.width - 1) {
+		nextCoverWidthProp = `${Math.round(effectiveCoverWidth)}px`;
+		page.style.setProperty('--rnp-v3-cover-width', nextCoverWidthProp);
+	}
+
 	const sideInset = Math.round(Math.min(Math.max(wrapRect.width * 0.018, 12), 20));
 	const minLyricWidth = Math.min(520, Math.max(360, wrapRect.width * 0.4));
-	const preferredSideWidth = coverRect.width * 1.7;
-	const maxSideWidth = Math.max(coverRect.width + 24, wrapRect.width - minLyricWidth);
+	const preferredSideWidth = effectiveCoverWidth * 1.7;
+	const maxSideWidth = Math.max(effectiveCoverWidth + 24, wrapRect.width - minLyricWidth);
 	const sideWidth = Math.max(
-		coverRect.width + 24,
+		effectiveCoverWidth + 24,
 		Math.min(maxSideWidth, preferredSideWidth),
 	);
-	const leftOffset = Math.round(Math.min(sideInset, Math.max(sideWidth - coverRect.width, 0)));
-	const centerOffset = Math.round(Math.max((sideWidth - coverRect.width) / 2, 0));
+	const leftOffset = Math.round(Math.min(sideInset, Math.max(sideWidth - effectiveCoverWidth, 0)));
+	const centerOffset = Math.round(Math.max((sideWidth - effectiveCoverWidth) / 2, 0));
 	const sideOffsetX = document.body.classList.contains('horizontal-align-center')
 		? centerOffset
 		: leftOffset;
@@ -368,9 +846,14 @@ const applyV3LyricPageAlignment = () => {
 	page.style.setProperty('--rnp-v3-side-inset', `${sideInset}px`);
 	page.style.setProperty('--rnp-v3-side-width', `${Math.round(sideWidth)}px`);
 	page.style.setProperty('--rnp-v3-side-offset-x', `${sideOffsetX}px`);
+
+	if (nextCoverWidthProp !== prevCoverWidthProp) {
+		recalculateTitleSize(true);
+	}
 };
 
 let lastV3LyricPageSignature = '';
+let lastV3SongId = '';
 const updateV3LyricPageInfo = () => {
 	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
 		return;
@@ -413,16 +896,32 @@ const updateV3LyricPageInfo = () => {
 	}
 	lastV3LyricPageSignature = nextSignature;
 
+	const isTrackChange = Boolean(lastV3SongId && info.songId && lastV3SongId !== info.songId);
+	lastV3SongId = info.songId || lastV3SongId;
+
 	const titleInner = page.querySelector('.title .name .name-inner');
 	const alias = page.querySelector('.info .alias');
 	const coverImage = page.querySelector('.n-single .cdimg img');
 
+	// 1. Update alias BEFORE title so .title is already at its final Y position before sizing.
+	if (alias) {
+		if (isTrackChange) {
+			alias.classList.add('rnp-alias-instant');
+			alias.textContent = info.alias || '\u00a0';
+			alias.classList.toggle('empty', !info.alias);
+			void alias.offsetHeight;
+			alias.classList.remove('rnp-alias-instant');
+		} else {
+			alias.textContent = info.alias || '\u00a0';
+			alias.classList.toggle('empty', !info.alias);
+		}
+	}
+
+	// 2. Update title text and compute font size/wrap/scroll synchronously.
+	let didSizeTitle = false;
 	if (titleInner) {
 		titleInner.textContent = info.title;
-	}
-	if (alias) {
-		alias.textContent = info.alias || '\u00a0';
-		alias.classList.toggle('empty', !info.alias);
+		didSizeTitle = recalculateTitleSize(true);
 	}
 	if (playfrom) {
 		clearElementChildren(playfrom);
@@ -520,15 +1019,18 @@ const updateV3LyricPageInfo = () => {
 		playfrom.appendChild(albumLine);
 		playfrom.appendChild(sourceLine);
 	}
-	if (coverImage && coverImage.getAttribute('src') !== info.coverUrl) {
-		coverImage.setAttribute('src', info.coverUrl);
+	if (coverImage) {
+		applyCoverUrl(coverImage, info.coverUrl, info.songId);
 	}
 
 	setTimeout(() => {
-		recalculateTitleSize(true);
-		calcTitleScroll();
+		if (!didSizeTitle) {
+			recalculateTitleSize(true);
+		}
 		updateCDImage();
-		applyV3LyricPageAlignment();
+		if (!page.style.getPropertyValue('--rnp-v3-side-width')) {
+			applyV3LyricPageAlignment();
+		}
 	}, 0);
 };
 
@@ -675,6 +1177,9 @@ const suppressNativeNowPlayingPage = () => {
 const openRnpLyricPage = () => {
 	createV3LyricPage();
 	resetRnpEdgeRevealState();
+	if (!document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+		suppressNextCoverFlip = true;
+	}
 	document.body.classList.add(RNP_PAGE_OPEN_CLASS);
 	syncV3LyricPageState();
 	if (lastPointerWasTouch) {
@@ -694,6 +1199,10 @@ const openRnpLyricPage = () => {
 const closeRnpLyricPage = () => {
 	nativeNowPlayingSuppressionTimerIds.forEach((timerId) => clearTimeout(timerId));
 	nativeNowPlayingSuppressionTimerIds = [];
+	clearAdjacentCoverPreloadTimer();
+	coverLoadSeq += 1;
+	pendingCoverUrl = '';
+	clearCoverLoadingState(document.querySelector('.n-single .cdimg'));
 	const settingsInput = document.getElementById('rnp-settings');
 	if (settingsInput?.checked) {
 		settingsInput.checked = false;
@@ -925,6 +1434,9 @@ const createV3LyricPage = () => {
 											<div class="cdin">
 												<div class="cdimg">
 													<img class="j-flag" src="${EMPTY_IMAGE_URL}" alt="">
+												</div>
+												<div class="cdimg-flip-back" aria-hidden="true">
+													<img src="${EMPTY_IMAGE_URL}" alt="">
 												</div>
 											</div>
 										</div>
@@ -1158,10 +1670,13 @@ plugin.onLoad(async (p) => {
 
 			coverImage.addEventListener('load', updateCDImage);
 			new MutationObserver(updateCDImage).observe(coverImage, { attributes: true, attributeFilter: ['src'] });
-			coverImage.addEventListener('contextmenu', (e) => {
+			const cdinForMenu = coverImage.closest('.cdin') || coverImage;
+			cdinForMenu.addEventListener('contextmenu', (e) => {
 				e.preventDefault();
 				e.stopPropagation();
-				const imageURL = coverImage.src.replace(/^orpheus:\/\/cache\/\?/, '').replace(/\?.*$/, '');
+				const { activeImg } = getCoverFaces(coverImage.closest('.cdin'), coverImage);
+				const rawURL = lastCDImage || activeImg?.src || coverImage.src;
+				const imageURL = rawURL.replace(/^orpheus:\/\/cache\/\?/, '').replace(/\?.*$/, '');
 				showContextMenu(e.clientX, e.clientY, [
 					{
 						label: '复制封面链接',

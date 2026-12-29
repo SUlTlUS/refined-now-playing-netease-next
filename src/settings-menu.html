@@ -105,6 +105,14 @@
 				<input id="cover-blurry-shadow" type="checkbox" class="rnp-checkbox">
 				<label for="cover-blurry-shadow" class="rnp-checkbox-label">封面弥散阴影</label>
 			</div>
+			<div class="rnp-checkbox-wrapper">
+				<input id="cover-flip-animation" type="checkbox" class="rnp-checkbox">
+				<label for="cover-flip-animation" class="rnp-checkbox-label">切歌封面翻转动画</label>
+			</div>
+			<div class="rnp-checkbox-wrapper">
+				<input id="circular-cover-spin" type="checkbox" class="rnp-checkbox">
+				<label for="circular-cover-spin" class="rnp-checkbox-label">圆形封面旋转动画</label>
+			</div>
 		</div>
 
 		<div class="rnp-group" data-tab="background">
@@ -113,6 +121,7 @@
 				<label for="bg-type" class="rnp-select-group-label">类型</label>
 				<div class="rnp-select-group" id="background-type">
 					<button class="rnp-select-group-btn selected" value="fluid">流体</button>
+					<button class="rnp-select-group-btn" value="glow">流光</button>
 					<button class="rnp-select-group-btn" value="blur">模糊</button>
 					<button class="rnp-select-group-btn" value="gradient">渐变</button>
 					<button class="rnp-select-group-btn" value="solid">纯色</button>
@@ -153,6 +162,14 @@
 			<div class="rnp-slider-wrapper bg-dim-for-gradient-bg" style="transition: all 0s;"> <!-- 渐变背景 独立的暗化值 -->
 				<label for="bg-dim-for-gradient-bg" class="rnp-slider-label">暗化<button class="rnp-slider-reset"></button></label>
 				<input id="bg-dim-for-gradient-bg" type="range" class="rnp-slider" min="0" max="100" value="45" default="45">
+			</div>
+			<div class="rnp-checkbox-wrapper glow-bg-follow-cover" style="--estimated-height: 20px;">
+				<input id="glow-bg-follow-cover" type="checkbox" class="rnp-checkbox">
+				<label for="glow-bg-follow-cover" class="rnp-checkbox-label">跟随封面取色</label>
+			</div>
+			<div class="rnp-slider-wrapper bg-dim-for-glow-bg" style="transition: all 0s;">
+				<label for="bg-dim-for-glow-bg" class="rnp-slider-label">暗化<button class="rnp-slider-reset"></button></label>
+				<input id="bg-dim-for-glow-bg" type="range" class="rnp-slider" min="0" max="100" value="20" default="20">
 			</div>
 			<div class="rnp-slider-wrapper bg-dim-for-fluid-bg" style="transition: all 0s;"> <!-- 流体背景 独立的暗化值 -->
 				<label for="bg-dim-for-fluid-bg" class="rnp-slider-label">暗化<button class="rnp-slider-reset"></button></label>
@@ -298,6 +315,7 @@
 					<button class="rnp-select-group-btn selected" value="alias-first">别名优先</button>
 					<button class="rnp-select-group-btn" value="translation-first">译名优先</button>
 					<button class="rnp-select-group-btn" value="both">同时显示</button>
+					<button class="rnp-select-group-btn" value="hide">隐藏</button>
 				</div>
 			</div>
 			<div class="rnp-checkbox-wrapper">
@@ -308,10 +326,6 @@
 			<div class="rnp-checkbox-wrapper">
 				<input id="cover-only" type="checkbox" class="rnp-checkbox">
 				<label for="cover-only" class="rnp-checkbox-label">仅点击底栏封面打开播放页</label>
-			</div>
-			<div class="rnp-checkbox-wrapper">
-				<input id="hide-song-alias-name" type="checkbox" class="rnp-checkbox">
-				<label for="hide-song-alias-name" class="rnp-checkbox-label">隐藏歌曲别名/译名</label>
 			</div>
 		</div>
 

@@ -169,6 +169,29 @@
 		}
 	}
 
+	.rnp-background-glow {
+		background-color: var(--rnp-accent-color-bg, #12141a);
+		transition: background-color 0.8s ease;
+		canvas {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+		&::before {
+			content: "";
+			position: absolute;
+			width: 100%;
+			height: 100%;
+			left: 0;
+			top: 0;
+			background: var(--rnp-accent-color-overlay);
+			opacity: var(--bg-dim-for-glow-bg, 0.2);
+			z-index: 1;
+			pointer-events: none;
+			transition: background-color 0.8s ease;
+		}
+	}
+
 	.rnp-background-solid {
 		background-color: var(--rnp-accent-color-bg);
 		transition: background-color 1s ease;
@@ -227,6 +250,9 @@ body.gradient-bg-dynamic .rnp-bg .rnp-background-gradient {
 body.rnp-light, body.rnp-auto.rnp-system-light, body.rnp-song.rnp-song-light {
 	.rnp-background-fluid-rect {
 		filter: saturate(1.5) brightness(1.08) url(#fluid-filter) !important;
+	}
+	.rnp-bg .rnp-background-glow::before {
+		opacity: calc(var(--bg-dim-for-glow-bg, 0.2) * 0.45);
 	}
 }
 

@@ -16,6 +16,11 @@ export function MiniSongInfo(props) {
 	useEffect(() => {
 		if (!pageOpen || !image) return;
 		const updateAlbumIfReady = () => {
+			const activeUrl = document.body?.dataset?.rnpCoverUrl;
+			if (activeUrl && !isPlaceholderCoverUrl(activeUrl)) {
+				setAlbum((prev) => (prev === activeUrl ? prev : activeUrl));
+				return;
+			}
 			const src = image.currentSrc || image.src;
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
 			setAlbum((prev) => (prev === src ? prev : src));

@@ -458,8 +458,10 @@ export const bindWindowKeyboardShortcuts = () => {
 		}
 		if ((event.code === 'ArrowLeft' || event.code === 'ArrowRight') && event.shiftKey) {
 			event.preventDefault();
-			jumpToAdjacentTrack(event.code === 'ArrowRight' ? 'next' : 'previous');
-			showShortcutToast(event.code === 'ArrowRight' ? '下一首' : '上一首');
+			const direction = event.code === 'ArrowRight' ? 1 : -1;
+			document.dispatchEvent(new CustomEvent('rnp-track-direction', { detail: { direction } }));
+			jumpToAdjacentTrack(direction > 0 ? 'next' : 'previous');
+			showShortcutToast(direction > 0 ? '下一首' : '上一首');
 			return;
 		}
 		if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {

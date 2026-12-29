@@ -609,3 +609,232 @@ test('AMLL TTML fetchAmllTtmlLyrics caches hits, short-circuits 404, and falls b
 	assert.equal(miss2, null);
 	assert.deepEqual(calls2, ['https://m1/999999.ttml']);
 });
+
+test('getAdjacentPlayingCoverUrls returns [+1, -1, +2, -2] formatted covers with wrap-around and dedup', () => {
+	const list = [
+		{ id: '10', al: { picUrl: 'https://p1.music.126.net/a/10.jpg' } },
+		{ id: '20', album: { picUrl: 'https://p1.music.126.net/b/20.jpg' } },
+		{ id: '30', coverUrl: 'https://p1.music.126.net/c/30.jpg' },
+		{ id: '40', track: { al: { picUrl: 'https://p1.music.126.net/b/20.jpg' } } }, // duplicate of 20
+		{ id: '50', picUrl: 'https://p1.music.126.net/e/50.jpg' },
+	];
+	const mockStore = {
+		getState: () => ({
+			playingList: {
+				list,
+				currentIndex: 0,
+			},
+		}),
+	};
+	const stubs = {
+		'./ncm-compat.js': {
+			fetchSongDetailBySongId: async () => null,
+			getNCMStore: () => mockStore,
+			getPlayingSong: () => ({}),
+			getPlayingSongId: () => '10',
+		},
+		'./utils.js': {
+			getSetting: (_k, d) => d,
+			isPlaceholderCoverUrl: (src) => !src || src.startsWith('data:image/gif;'),
+		},
+	};
+	const api = load('song-info.js', {
+		require: (id) => stubs[id],
+		window: { albumSize: 210 },
+	});
+	// currentIndex = 0 -> offsets +1 (1 -> 20), -1 (4 -> 50), +2 (2 -> 30), -2 (3 -> dup of 20, skipped)
+	assert.deepEqual(api.getAdjacentPlayingCoverUrls(2), [
+		'https://p1.music.126.net/b/20.jpg?param=210y210',
+		'https://p1.music.126.net/e/50.jpg?param=210y210',
+		'https://p1.music.126.net/c/30.jpg?param=210y210',
+	]);
+
+	// Stale currentIndex falls back to findIndex by songId ('20' -> index 1)
+	mockStore.getState = () => ({
+		playingList: {
+			list,
+			currentIndex: 0,
+		},
+	});
+	stubs['./ncm-compat.js'].getPlayingSongId = () => '20';
+	// index 1 -> +1 (2 -> 30), -1 (0 -> 10), +2 (3 -> dup 20), -2 (4 -> 50)
+	assert.deepEqual(api.getAdjacentPlayingCoverUrls(2), [
+		'https://p1.music.126.net/c/30.jpg?param=210y210',
+		'https://p1.music.126.net/a/10.jpg?param=210y210',
+		'https://p1.music.126.net/b/20.jpg?param=210y210',
+		'https://p1.music.126.net/e/50.jpg?param=210y210',
+	]);
+});
+
+test('preloadAdjacentSongDetails pre-caches [+1, -1, +2, -2] titles, aliases, and song details', async () => {
+	const list = [
+		{ id: '100', name: 'Song 0', alia: ['Alias 0'] },
+		{ id: '101', name: 'Song 1', alia: ['Alias 1'], tns: ['Trans 1'] },
+		{ id: '102', name: 'Song 2' },
+		{ id: '103', name: 'Song 3' },
+		{ id: '104', name: 'Song 4', tns: ['Trans 4'] },
+	];
+	const fetchedIds = [];
+	let currentSong = { resourceId: '100' };
+	const mockStore = {
+		getState: () => ({
+			playingList: {
+				list,
+				currentIndex: 0,
+			},
+		}),
+	};
+	const stubs = {
+		'./ncm-compat.js': {
+			fetchSongDetailBySongId: async (id) => {
+				fetchedIds.push(id);
+				return { id, name: `Detail ${id}`, alia: [`Detail Alias ${id}`] };
+			},
+			getNCMStore: () => mockStore,
+			getPlayingSong: () => currentSong,
+			getPlayingSongId: () => currentSong.resourceId,
+		},
+		'./utils.js': {
+			getSetting: (_k, d) => d,
+			isPlaceholderCoverUrl: (src) => !src || src.startsWith('data:image/gif;'),
+		},
+	};
+	const api = load('song-info.js', {
+		require: (id) => stubs[id],
+		window: { albumSize: 210 },
+	});
+
+	const titles = api.preloadAdjacentSongDetails(2);
+	assert.deepEqual(titles, ['Song 1', 'Song 4', 'Song 2', 'Song 3']);
+	assert.deepEqual(fetchedIds, ['101', '104', '102', '103']);
+
+	// Wait for background detail promises to settle.
+	await new Promise((resolve) => setTimeout(resolve, 10));
+
+	// Switching to '101' immediately returns pre-cached title & alias from detail/meta cache.
+	currentSong = { resourceId: '101' };
+	const info1 = api.getCurrentPlayingInfo();
+	assert.equal(info1.title, 'Detail 101');
+	assert.equal(info1.alias, 'Detail Alias 101');
+
+	// Switching to '104' immediately returns pre-cached translation fallback if detail hasn't overridden.
+	assert.equal(api.getCachedPlayingSongDetail('104').name, 'Detail 104');
+});
+
+test('preloadAdjacentSongDetails resolves primitive ID queues, trackMap, and invokes onSongDetailLoaded', async () => {
+	const trackMap = {
+		200: { id: '200', name: 'Track 200', al: { picUrl: 'https://p1.music.126.net/200.jpg' } },
+		201: { id: '201', name: 'Track 201', alia: ['Alias 201'], al: { picUrl: 'https://p1.music.126.net/201.jpg' } },
+		202: { id: '202', name: 'Track 202' },
+	};
+	const loadedDetails = [];
+	const mockStore = {
+		getState: () => ({
+			playingList: {
+				trackQueue: ['200', '201', '202'],
+				trackMap,
+				currentIndex: 0,
+			},
+		}),
+	};
+	const stubs = {
+		'./ncm-compat.js': {
+			fetchSongDetailBySongId: async (id) => ({
+				id,
+				name: `Fetched ${id}`,
+				al: { picUrl: `https://p1.music.126.net/fetched-${id}.jpg` },
+			}),
+			getNCMStore: () => mockStore,
+			getPlayingSong: () => ({ resourceId: '200' }),
+			getPlayingSongId: () => '200',
+		},
+		'./utils.js': {
+			getSetting: (_k, d) => d,
+			isPlaceholderCoverUrl: (src) => !src || src.startsWith('data:image/gif;'),
+		},
+	};
+	const api = load('song-info.js', {
+		require: (id) => stubs[id],
+		window: { albumSize: 210 },
+	});
+
+	const titles = api.preloadAdjacentSongDetails(1, {
+		onSongDetailLoaded: (detail) => loadedDetails.push(detail.name),
+	});
+	assert.deepEqual(titles, ['Track 201', 'Track 202']);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(loadedDetails, ['Fetched 201', 'Fetched 202']);
+	assert.deepEqual(api.getAdjacentPlayingCoverUrls(1), [
+		'https://p1.music.126.net/201.jpg?param=210y210',
+		'https://p1.music.126.net/fetched-202.jpg?param=210y210',
+	]);
+	// Re-running preload includes cached detail names as well.
+	assert.deepEqual(api.preloadAdjacentSongDetails(1), [
+		'Track 201',
+		'Fetched 201',
+		'Track 202',
+		'Fetched 202',
+	]);
+
+	// Primitive ID queue without trackMap still wraps IDs and triggers detail preload.
+	const bareLoaded = [];
+	mockStore.getState = () => ({
+		playingList: {
+			list: [300, 301],
+			currentIndex: 0,
+		},
+	});
+	stubs['./ncm-compat.js'].getPlayingSongId = () => '300';
+	const bareTitles = api.preloadAdjacentSongDetails(1, {
+		onSongDetailLoaded: (detail) => bareLoaded.push(detail.id),
+	});
+	assert.deepEqual(bareTitles, []);
+	await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.deepEqual(bareLoaded, ['301']);
+});
+
+test('sampleAlbumPalette and createCoverTransition match ColorGlass AlbumPalette behavior', () => {
+	const api = load('glow-background.js', {
+		React: {},
+		require: () => ({}),
+	});
+
+	// All transparent => null
+	assert.equal(api.sampleAlbumPalette(new Uint8ClampedArray([255, 0, 0, 0, 0, 255, 0, 0])), null);
+
+	// Single color => 3 lightness-only shades (base, +32% white, +25% black)
+	const single = api.sampleAlbumPalette(new Uint8ClampedArray([
+		100, 100, 200, 255,
+		100, 100, 200, 255,
+	]));
+	assert.equal(single.colors.length, 3);
+	assert.deepEqual(single.stop(0), [100 / 255, 100 / 255, 200 / 255]);
+	assert.deepEqual(single.stop(1), [
+		Math.floor((100 * 68 + 255 * 32) / 100) / 255,
+		Math.floor((100 * 68 + 255 * 32) / 100) / 255,
+		Math.floor((200 * 68 + 255 * 32) / 100) / 255,
+	]);
+	assert.deepEqual(single.stop(2), [75 / 255, 75 / 255, 150 / 255]);
+	assert.deepEqual(single.stop(3), single.stop(0));
+
+	// Two well-separated colors => dominant first, secondary second
+	const pixels = [];
+	for (let i = 0; i < 6; i += 1) pixels.push(240, 20, 40, 255);
+	for (let i = 0; i < 3; i += 1) pixels.push(20, 180, 240, 255);
+	const dual = api.sampleAlbumPalette(new Uint8ClampedArray(pixels));
+	assert.equal(dual.colors.length, 2);
+	assert.ok(dual.stop(0)[0] > 0.8 && dual.stop(0)[2] < 0.3);
+	assert.ok(dual.stop(1)[2] > 0.8 && dual.stop(1)[0] < 0.3);
+
+	// CoverTransition smoothstep interpolates over 800ms
+	const tr = api.createCoverTransition();
+	const s0 = tr.update(single, 1000, false);
+	assert.deepEqual(s0[0], single.stop(0));
+	const sStart = tr.update(dual, 1000, true);
+	assert.deepEqual(sStart[0], single.stop(0));
+	const sMid = tr.update(dual, 1400, true);
+	// At t=0.5, smoothstep = 0.5 -> midpoint between single.stop(0) and dual.stop(0)
+	assert.ok(Math.abs(sMid[0][0] - (single.stop(0)[0] + dual.stop(0)[0]) / 2) < 1e-6);
+	const sEnd = tr.update(dual, 1800, true);
+	assert.deepEqual(sEnd[0], dual.stop(0));
+});

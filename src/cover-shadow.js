@@ -14,7 +14,6 @@ const getCoverType = () => {
 
 export function CoverShadow(props) {
 	const [type, setType] = useState(getCoverType()); // black and colorful
-	const [rectangleCover, setRectangleCover] = useState(getSetting('rectangle-cover', true));
 	const [url, setUrl] = useState('');
 	const pageOpen = useRnpLyricPageOpen();
 
@@ -23,6 +22,11 @@ export function CoverShadow(props) {
 	useEffect(() => {
 		if (!pageOpen || !image) return;
 		const updateUrlIfReady = () => {
+			const activeUrl = document.body?.dataset?.rnpCoverUrl;
+			if (activeUrl && !isPlaceholderCoverUrl(activeUrl)) {
+				setUrl((prev) => (prev === activeUrl ? prev : activeUrl));
+				return;
+			}
 			const src = image.currentSrc || image.src;
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
 			setUrl((prev) => (prev === src ? prev : src));
@@ -38,21 +42,6 @@ export function CoverShadow(props) {
 			document.removeEventListener('rnp-cover-change', onCoverChange);
 		};
 	}, [image, pageOpen]);
-
-	useEffect(() => {
-		if (!pageOpen) return;
-		const syncRectangle = () => {
-			setRectangleCover(document.body.classList.contains('rectangle-cover'));
-		};
-		const onRectangleCover = (e) => {
-			setRectangleCover(Boolean(e.detail));
-		};
-		syncRectangle();
-		document.addEventListener('rnp-rectangle-cover', onRectangleCover);
-		return () => {
-			document.removeEventListener('rnp-rectangle-cover', onRectangleCover);
-		};
-	}, [pageOpen]);
 
 	useEffect(() => {
 		const onType = (e) => {
@@ -87,17 +76,11 @@ export function CoverShadow(props) {
 					bottom: 0;
 					filter: saturate(1.3) brightness(1.2) blur(25px);
 					opacity: .6;
-					${
-						rectangleCover ?
-						`
-							border-radius: 16px;
-							transform: translateY(4%);
-						`
-						:
-						`
-							border-radius: 50%;
-						`
-					}
+					border-radius: 50%;
+				}
+				body.rectangle-cover .n-single .cdwrap::before {
+					border-radius: 16px;
+					transform: translateY(4%);
 				}
 				.n-single .cdwrap .cdimg{
 					box-shadow: none !important;

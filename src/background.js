@@ -4,6 +4,7 @@ import { appendRegisterCall, getIsPlayingFromPlayStateEvent, isPlayerPlaying, re
 import { useRnpLyricPageOpen } from './rnp-page-state.js';
 import { getSetting, isPlaceholderCoverUrl } from './utils.js';
 import { extractImagePalette } from './accent-color.js';
+import { GlowBackground } from './glow-background.js';
 
 const useState = React.useState;
 const useEffect = React.useEffect;
@@ -14,12 +15,18 @@ export function Background(props) {
 	const [url, setUrl] = useState('');
 	const [staticFluid, setStaticFluid] = useState(true);
 	const [powerSave, setPowerSave] = useState(() => Boolean(getSetting('fluid-power-save', false)));
+	const [glowFollowCover, setGlowFollowCover] = useState(() => Boolean(getSetting('glow-bg-follow-cover', true)));
 	const image = props.image;
 	const pageOpen = useRnpLyricPageOpen();
 
 	useEffect(() => {
 		if (!pageOpen) return;
 		const updateUrlIfReady = () => {
+			const activeUrl = document.body?.dataset?.rnpCoverUrl;
+			if (activeUrl && !isPlaceholderCoverUrl(activeUrl)) {
+				setUrl(activeUrl);
+				return;
+			}
 			if (!image) return;
 			const src = image.currentSrc || image.src;
 			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
@@ -41,13 +48,16 @@ export function Background(props) {
 		const onType = (e) => setType(e.detail.type ?? 'blur');
 		const onStatic = (e) => setStaticFluid(e.detail ?? false);
 		const onPowerSave = (e) => setPowerSave(Boolean(e.detail));
+		const onGlowFollowCover = (e) => setGlowFollowCover(Boolean(e.detail));
 		document.addEventListener('rnp-background-type', onType);
 		document.addEventListener('rnp-static-fluid', onStatic);
 		document.addEventListener('rnp-fluid-power-save', onPowerSave);
+		document.addEventListener('rnp-glow-bg-follow-cover', onGlowFollowCover);
 		return () => {
 			document.removeEventListener('rnp-background-type', onType);
 			document.removeEventListener('rnp-static-fluid', onStatic);
 			document.removeEventListener('rnp-fluid-power-save', onPowerSave);
+			document.removeEventListener('rnp-glow-bg-follow-cover', onGlowFollowCover);
 		};
 	}, []);
 	
@@ -61,6 +71,9 @@ export function Background(props) {
 			)}
 			{type === 'fluid' && (
 				<FluidBackground url={url} static={staticFluid} powerSave={powerSave} />
+			)}
+			{type === 'glow' && (
+				<GlowBackground url={url} followCover={glowFollowCover} />
 			)}
 			{type === 'solid' && (
 				<SolidBackground />

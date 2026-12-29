@@ -222,6 +222,8 @@ export const createSettingsMenuController = ({
 			const rectangleCover = getOptionDom('#rectangle-cover');
 			const albumSize = getOptionDom('#album-size');
 			const coverBlurryShadow = getOptionDom('#cover-blurry-shadow');
+			const coverFlipAnimation = getOptionDom('#cover-flip-animation');
+			const circularCoverSpin = getOptionDom('#circular-cover-spin');
 			bindSelectGroupToClasses(horizontalAlign, 'left', (x) => `horizontal-align-${x}`, () => {
 				recalculateTitleSize();
 				applyV3LyricPageAlignment();
@@ -232,12 +234,25 @@ export const createSettingsMenuController = ({
 				applyV3LyricPageAlignment();
 				scheduleV3LyricPageInfoUpdate();
 			}, { animateLayout: true });
+			let coverShapeTransitionTimer = 0;
+			let isRectangleCoverBound = false;
 			bindCheckboxToClass(rectangleCover, 'rectangle-cover', true, (x) => {
+				if (isRectangleCoverBound) {
+					document.body.classList.add('rnp-cover-shape-transitioning');
+					if (coverShapeTransitionTimer) {
+						clearTimeout(coverShapeTransitionTimer);
+					}
+					coverShapeTransitionTimer = window.setTimeout(() => {
+						coverShapeTransitionTimer = 0;
+						document.body.classList.remove('rnp-cover-shape-transitioning');
+					}, 380);
+				}
+				isRectangleCoverBound = true;
 				document.dispatchEvent(new CustomEvent('rnp-rectangle-cover', { detail: x }));
 			});
 			bindSliderToFunction(albumSize, (x) => {
 				window.albumSize = resolveAlbumImageSize(x);
-				document.querySelectorAll('.n-single .cdimg img').forEach((img) => {
+				document.querySelectorAll('.n-single .cdimg img, .n-single .cdimg-flip-back img').forEach((img) => {
 					if (!img?.src) return;
 					const newSrc = applyAlbumImageSize(img.src, window.albumSize);
 					if (img.src !== newSrc) {
@@ -249,6 +264,8 @@ export const createSettingsMenuController = ({
 			bindCheckboxToClass(coverBlurryShadow, 'cover-blurry-shadow', true, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-cover-shadow-type', { detail: { type: x ? 'colorful' : 'black' } }));
 			});
+			bindCheckboxToClass(coverFlipAnimation, 'cover-flip-animation', true);
+			bindCheckboxToClass(circularCoverSpin, 'circular-cover-spin', true);
 
 			// 背景
 			const backgroundType = getOptionDom('#background-type');
@@ -256,6 +273,8 @@ export const createSettingsMenuController = ({
 			const bgDim = getOptionDom('#bg-dim');
 			const bgDimForGradientBg = getOptionDom('#bg-dim-for-gradient-bg');
 			const bgDimForFluidBg = getOptionDom('#bg-dim-for-fluid-bg');
+			const bgDimForGlowBg = getOptionDom('#bg-dim-for-glow-bg');
+			const glowBgFollowCover = getOptionDom('#glow-bg-follow-cover');
 			const bgBlurForNoneBgMask = getOptionDom('#bg-blur-for-none-bg-mask');
 			const bgDimForNoneBgMask = getOptionDom('#bg-dim-for-none-bg-mask');
 			const gradientBgDynamic = getOptionDom('#gradient-bg-dynamic');
@@ -268,6 +287,10 @@ export const createSettingsMenuController = ({
 			bindSliderToCSSVariable(bgDim, '--bg-dim', 55, 'change', (x) => x / 100);
 			bindSliderToCSSVariable(bgDimForGradientBg, '--bg-dim-for-gradient-bg', 45, 'change', (x) => x / 100);
 			bindSliderToCSSVariable(bgDimForFluidBg, '--bg-dim-for-fluid-bg', 30, 'change', (x) => x / 100);
+			bindSliderToCSSVariable(bgDimForGlowBg, '--bg-dim-for-glow-bg', 20, 'change', (x) => x / 100);
+			bindCheckboxToClass(glowBgFollowCover, 'glow-bg-follow-cover', true, (x) => {
+				document.dispatchEvent(new CustomEvent('rnp-glow-bg-follow-cover', { detail: x }));
+			});
 			bindSliderToCSSVariable(bgBlurForNoneBgMask, '--bg-blur-for-none-bg-mask', 0, 'change', (x) => `${x}px`);
 			bindSliderToCSSVariable(bgDimForNoneBgMask, '--bg-dim-for-none-bg-mask', 0, 'change', (x) => x / 100);
 			bindCheckboxToClass(gradientBgDynamic, 'gradient-bg-dynamic', true);
@@ -458,12 +481,17 @@ export const createSettingsMenuController = ({
 				document.dispatchEvent(new Event('rnp-lyric-format-changed'));
 			});
 			bindCheckboxToClass(getOptionDom('#cover-only'), 'cover-only', false);
-			const hideSongAliasName = getOptionDom('#hide-song-alias-name');
+			if (getSetting('hide-song-alias-name', false)) {
+				setSetting('song-alias-display-mode', 'hide');
+				setSetting('hide-song-alias-name', false);
+			}
 			bindSelectGroupToClasses(
 				songAliasDisplayMode,
 				'alias-first',
 				(x) => `rnp-song-alias-display-${x}`,
-				() => {
+				(x) => {
+					addOrRemoveGlobalClassByOption('hide-song-alias-name', x === 'hide');
+					recalculateTitleSize(true);
 					if (document.body.classList.contains(rnpPageOpenClass)) {
 						updateV3LyricPageInfo();
 						applyV3LyricPageAlignment();
@@ -473,10 +501,6 @@ export const createSettingsMenuController = ({
 				},
 				{ animateLayout: true }
 			);
-			bindCheckboxToClass(hideSongAliasName, 'hide-song-alias-name', false, () => {
-				recalculateTitleSize(true);
-				applyV3LyricPageAlignment();
-			}, { animateLayout: true });
 
 			// 关于
 			const versionNumber = getOptionDom('#rnp-version-number');

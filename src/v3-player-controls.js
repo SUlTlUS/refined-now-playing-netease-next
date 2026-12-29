@@ -209,10 +209,12 @@ const clickButton = (target) => {
 const clickTransportButton = (action) => clickButton(getTransportButton(action));
 
 const playPreviousSong = () => {
+	document.dispatchEvent(new CustomEvent('rnp-track-direction', { detail: { direction: -1 } }));
 	return jumpToAdjacentTrack(-1) || clickTransportButton('previous');
 };
 
 const playNextSong = () => {
+	document.dispatchEvent(new CustomEvent('rnp-track-direction', { detail: { direction: 1 } }));
 	return jumpToAdjacentTrack(1) || clickTransportButton('next');
 };
 
@@ -349,6 +351,13 @@ export function V3PlayerControls(props) {
 	useEffect(() => {
 		durationRef.current = duration;
 	}, [duration]);
+
+	useEffect(() => {
+		document.body.classList.toggle('rnp-is-playing', Boolean(isPlaying));
+		return () => {
+			document.body.classList.remove('rnp-is-playing');
+		};
+	}, [isPlaying]);
 
 	useEffect(() => subscribeSeek((seconds, nextSongId) => {
 		const resolvedSongId = String(nextSongId || getPlayingSongId() || '').trim();
