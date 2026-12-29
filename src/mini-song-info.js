@@ -1,51 +1,64 @@
 import './mini-song-info.scss';
+import { isPlaceholderCoverUrl } from './utils.js';
+import { useRnpLyricPageOpen } from './rnp-page-state.js';
 
 const useState = React.useState;
 const useEffect = React.useEffect;
-const useRef = React.useRef;
 
 export function MiniSongInfo(props) {
 	const [title, setTitle] = useState('');
 	const [artist, setArtist] = useState('');
 	const [album, setAlbum] = useState('');
+	const pageOpen = useRnpLyricPageOpen();
 
 	const image = props.image;
 
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
-			if (image.src === album) return;
-			if (image.complete) {
-				setAlbum(image.src);
-			}
-		});
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		const onload = () => {
-			setAlbum(image.src);
+		if (!pageOpen || !image) return;
+		const updateAlbumIfReady = () => {
+			const src = image.currentSrc || image.src;
+			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
+			setAlbum((prev) => (prev === src ? prev : src));
 		};
-		image.addEventListener('load', onload);
+		updateAlbumIfReady();
+		const observer = new MutationObserver(updateAlbumIfReady);
+		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
+		image.addEventListener('load', updateAlbumIfReady);
 		return () => {
 			observer.disconnect();
-			image.removeEventListener('load', onload);
-		}
-	}, [image]);
+			image.removeEventListener('load', updateAlbumIfReady);
+		};
+	}, [image, pageOpen]);
 
 	const infContainer = props.infContainer;
 	useEffect(() => {
-		const onObverse = () => {
-			const title = infContainer.querySelector('.title .name').textContent.trim();
-			const artist = Array.from(infContainer.querySelectorAll('.info .playfrom > li:first-child a')).map(a => a.textContent.trim()).join(' / ');
-			setTitle(title);
-			setArtist(artist);
+		if (!pageOpen || !infContainer) return;
+		let rafId = 0;
+		const syncInfo = () => {
+			const nextTitle = infContainer.querySelector('.title .name')?.textContent?.trim() ?? '';
+			const nextArtist = Array.from(infContainer.querySelectorAll('.info .playfrom > li:first-child a'))
+				.map((a) => a.textContent.trim())
+				.join(' / ');
+			setTitle((prev) => (prev === nextTitle ? prev : nextTitle));
+			setArtist((prev) => (prev === nextArtist ? prev : nextArtist));
 		};
-		onObverse();
-		const observer = new MutationObserver(() => {
-			onObverse();
-		});
+		const scheduleSync = () => {
+			if (rafId) return;
+			rafId = requestAnimationFrame(() => {
+				rafId = 0;
+				syncInfo();
+			});
+		};
+		syncInfo();
+		const observer = new MutationObserver(scheduleSync);
 		observer.observe(infContainer, { childList: true, subtree: true });
 		return () => {
 			observer.disconnect();
-		}
-	} , [infContainer]);
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+			}
+		};
+	}, [infContainer, pageOpen]);
 
 	return (
 		<>

@@ -86,6 +86,8 @@ body:not(.enable-accent-color), body:not([style*='--rnp-accent-color']) {
 		height: 96%;
 	}
 	.cdimg {
+		position: relative;
+		overflow: hidden;
 		background-image: linear-gradient(rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.3));
 		background-size: cover;
 		background-position: center;
@@ -121,10 +123,12 @@ body:not(.enable-accent-color), body:not([style*='--rnp-accent-color']) {
 			content: '';
 			display: block;
 			position: absolute;
-			left: -2px;
-			right: -2px;
-			top: -2px;
-			bottom: -2px;
+			inset: 0;
+			left: 0;
+			right: 0;
+			top: 0;
+			bottom: 0;
+			border-radius: inherit;
 			background: #00000066;
 			backdrop-filter: blur(16px);
 			opacity: 0;
@@ -872,7 +876,7 @@ body.mq-playing .rnp-full-screen-button {
 	z-index: 998;
 	border-radius: 16px 16px 0 0;
 	background: #333;
-	backdrop-filter: blur(120px);
+	contain: layout style;
 	transition: top 0.5s cubic-bezier(0.8, 0, 0.1, 1), border-radius 0.25s ease-in-out;
 }
 
@@ -1205,6 +1209,7 @@ body:not(.rectangle-cover) #rnp-view .n-single .cdimg {
 	height: 100% !important;
 	object-fit: cover;
 	object-position: center;
+	border-radius: inherit;
 }
 
 #rnp-view .rnp-v3-controls-host {

@@ -66,12 +66,21 @@
 
 
 	.rnp-background-fluid {
-		background-size: cover;
 		inset: -150px;
 		width: calc(100% + 300px);
 		height: calc(100% + 300px);
 		left: -150px;
 		top: -150px;
+		.rnp-background-fluid-backdrop {
+			position: absolute;
+			inset: 0;
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			filter: saturate(1.3) brightness(0.8);
+			pointer-events: none;
+			z-index: 0;
+		}
 		.rnp-background-fluid-rect {
 			animation: fluid-container-rotate 150s linear infinite;
 			animation-play-state: running;
@@ -135,6 +144,7 @@
 			opacity: var(--bg-dim-for-fluid-bg, 0.3);
 			z-index: 1;
 			pointer-events: none;
+			transition: background-color 0.8s ease;
 		}
 	}
 

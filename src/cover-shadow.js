@@ -1,4 +1,5 @@
-import { getSetting } from './utils.js';
+import { getSetting, isPlaceholderCoverUrl } from './utils.js';
+import { useRnpLyricPageOpen } from './rnp-page-state.js';
 const useState = React.useState;
 const useEffect = React.useEffect;
 
@@ -15,42 +16,48 @@ export function CoverShadow(props) {
 	const [type, setType] = useState(getCoverType()); // black and colorful
 	const [rectangleCover, setRectangleCover] = useState(getSetting('rectangle-cover', true));
 	const [url, setUrl] = useState('');
+	const pageOpen = useRnpLyricPageOpen();
 
 	const image = props.image;
 
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
-			if (image.src === url) return;
-			if (image.complete) {
-				setUrl(image.src);
-			}
-		});
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		const onload = () => {
-			setUrl(image.src);
+		if (!pageOpen || !image) return;
+		const updateUrlIfReady = () => {
+			const src = image.currentSrc || image.src;
+			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
+			setUrl((prev) => (prev === src ? prev : src));
 		};
-		image.addEventListener('load', onload);
+		updateUrlIfReady();
+		const observer = new MutationObserver(updateUrlIfReady);
+		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
+		image.addEventListener('load', updateUrlIfReady);
 		return () => {
 			observer.disconnect();
-			image.removeEventListener('load', onload);
-		}
-	}, [image]);
+			image.removeEventListener('load', updateUrlIfReady);
+		};
+	}, [image, pageOpen]);
 
 	useEffect(() => {
-		const observer = new MutationObserver(() => {
+		if (!pageOpen) return;
+		const syncRectangle = () => {
 			setRectangleCover(document.body.classList.contains('rectangle-cover'));
-		});
+		};
+		const observer = new MutationObserver(syncRectangle);
 		observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
-		setRectangleCover(document.body.classList.contains('rectangle-cover'));
+		syncRectangle();
 		return () => {
 			observer.disconnect();
-		}
-	}, []);
+		};
+	}, [pageOpen]);
 
 	useEffect(() => {
-		document.addEventListener('rnp-cover-shadow-type', (e) => {
+		const onType = (e) => {
 			setType(e.detail.type ?? 'colorful');
-		});
+		};
+		document.addEventListener('rnp-cover-shadow-type', onType);
+		return () => {
+			document.removeEventListener('rnp-cover-shadow-type', onType);
+		};
 	}, []);
 	
 	if (!url) return null;

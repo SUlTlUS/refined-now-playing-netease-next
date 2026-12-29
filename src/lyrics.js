@@ -1389,11 +1389,15 @@ function Interlude(props) {
 			return;
 		}
 		let rafId = 0;
-		const tick = () => {
-			setRenderTime(getDisplayedCurrentTime());
+		let lastTick = 0;
+		const tick = (now) => {
+			if (lastTick === 0 || now - lastTick >= 33) {
+				lastTick = now;
+				setRenderTime(getDisplayedCurrentTime());
+			}
 			rafId = requestAnimationFrame(tick);
 		};
-		tick();
+		rafId = requestAnimationFrame(tick);
 		return () => {
 			cancelAnimationFrame(rafId);
 		};

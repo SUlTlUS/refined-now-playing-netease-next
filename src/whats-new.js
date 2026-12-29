@@ -4,8 +4,6 @@ import manifest from './manifest.json';
 
 import { compareVersions } from 'compare-versions';
 
-const useState = React.useState;
-const useEffect = React.useEffect;
 const useRef = React.useRef;
 
 const resolveCurrentPluginVersion = () => String(

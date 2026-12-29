@@ -9,11 +9,9 @@ import {
 	getIsPlayingFromPlayStateEvent,
 	getCurrentPlayMode,
 	getFavoriteButton,
-	getPausedPlayerButton,
 	getPlayerButton,
 	getPlayModeButton,
 	getPlaylistButton,
-	getPlayingPlayerButton,
 	getPlayingSong,
 	getPlayingSongId,
 	getTransportButton,
@@ -196,32 +194,6 @@ const clickButton = (target) => {
 };
 
 const clickTransportButton = (action) => clickButton(getTransportButton(action));
-
-const pausePlayback = () => {
-	const playerButton = getPlayerButton();
-	if (playerButton) {
-		if (!isPlayerButtonPlaying(playerButton)) {
-			return false;
-		}
-
-		return clickButton(getPlayingPlayerButton() || playerButton);
-	}
-
-	return clickTransportButton('play');
-};
-
-const resumePlayback = () => {
-	const playerButton = getPlayerButton();
-	if (playerButton) {
-		if (isPlayerButtonPlaying(playerButton)) {
-			return false;
-		}
-
-		return clickButton(getPausedPlayerButton() || playerButton);
-	}
-
-	return clickTransportButton('play');
-};
 
 const playPreviousSong = () => {
 	return jumpToAdjacentTrack(-1) || clickTransportButton('previous');
@@ -666,7 +638,10 @@ export function V3PlayerControls(props) {
 		syncProgressValue(seconds, resolvedSongId);
 	}), []);
 
-	useEffect(() => subscribeVolume(setVolume, () => isVolumeDraggingRef.current), []);
+	useEffect(() => {
+		if (!pageOpen) return;
+		return subscribeVolume(setVolume, () => isVolumeDraggingRef.current);
+	}, [pageOpen]);
 
 	useEffect(() => {
 		if (!pageOpen) return;
@@ -726,7 +701,15 @@ export function V3PlayerControls(props) {
 
 		const onFooterSliderInput = () => syncOuterProgress({ allowZero: true });
 		const footer = document.querySelector('footer');
-		const sliderObserver = new MutationObserver(() => syncOuterProgress());
+		let sliderSyncRafId = 0;
+		const scheduleOuterProgressSync = () => {
+			if (sliderSyncRafId) return;
+			sliderSyncRafId = requestAnimationFrame(() => {
+				sliderSyncRafId = 0;
+				syncOuterProgress();
+			});
+		};
+		const sliderObserver = new MutationObserver(scheduleOuterProgressSync);
 		const sliderTargets = footer
 			? footer.querySelectorAll('[class*="StyledSliderContainer"], [class*="slider-default"], input[type="range"]')
 			: [];
@@ -788,6 +771,10 @@ export function V3PlayerControls(props) {
 
 		return () => {
 			sliderObserver.disconnect();
+			if (sliderSyncRafId) {
+				cancelAnimationFrame(sliderSyncRafId);
+				sliderSyncRafId = 0;
+			}
 			footer?.removeEventListener('input', onFooterSliderInput, true);
 			footer?.removeEventListener('change', onFooterSliderInput, true);
 			removeRegisterCall('PlayState', 'audioplayer', onPlayStateChange);

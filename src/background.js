@@ -2,6 +2,7 @@ import './background.scss';
 import { getGradientFromPalette } from './color-utils';
 import { appendRegisterCall, getIsPlayingFromPlayStateEvent, isPlayerPlaying, removeRegisterCall } from './ncm-compat.js';
 import { useRnpLyricPageOpen } from './rnp-page-state.js';
+import { isPlaceholderCoverUrl } from './utils.js';
 import ColorThief from 'colorthief';
 
 const useState = React.useState;
@@ -19,20 +20,18 @@ export function Background(props) {
 
 	useEffect(() => {
 		if (!pageOpen) return;
-		if (image.complete) setUrl(image.src);
-		const observer = new MutationObserver(() => {
-			if (image.complete) {
-				setUrl(image.src);
-			}
-		});
-		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
-		const onload = () => {
-			setUrl(image.src);
+		const updateUrlIfReady = () => {
+			const src = image.currentSrc || image.src;
+			if (!image.complete || isPlaceholderCoverUrl(src) || image.naturalWidth <= 1) return;
+			setUrl(src);
 		};
-		image.addEventListener('load', onload);
+		updateUrlIfReady();
+		const observer = new MutationObserver(updateUrlIfReady);
+		observer.observe(image, { attributes: true, attributeFilter: ['src'] });
+		image.addEventListener('load', updateUrlIfReady);
 		return () => {
 			observer.disconnect();
-			image.removeEventListener('load', onload);
+			image.removeEventListener('load', updateUrlIfReady);
 		}
 	}, [image, pageOpen]);
 
@@ -118,29 +117,95 @@ function GradientBackground(props) {
 }
 
 function FluidBackground(props) {
-	const [canvas1, canvas2, canvas3, canvas4] = [useRef(), useRef(), useRef(), useRef()];
+	const [canvas1, canvas2, canvas3, canvas4, backdropCanvas] = [useRef(), useRef(), useRef(), useRef(), useRef()];
 	const [feTurbulence, feDisplacementMap] = [useRef(), useRef()];
 	const fluidContainer = useRef();
-	const staticFluidStyleRef = useRef();
+	const initialSeedRef = useRef(null);
+	if (initialSeedRef.current === null) {
+		initialSeedRef.current = String(parseInt(Math.random() * 1000));
+	}
+	const staticFluidCssRef = useRef(null);
+	if (staticFluidCssRef.current === null) {
+		const containerDelay = parseInt(Math.random() * 150);
+		const canvasDelay = parseInt(Math.random() * 60);
+		staticFluidCssRef.current = `
+			body.static-fluid .rnp-background-fluid-rect {
+				animation-play-state: paused !important;
+				animation-delay: -${containerDelay}s !important;
+			}
+			body.static-fluid .rnp-background-fluid-rect canvas {
+				animation-play-state: paused !important;
+				animation-delay: -${canvasDelay}s !important;
+			}
+		`;
+	}
 	const [songId, setSongId] = useState("0");
 	const pageOpen = useRnpLyricPageOpen();
 	const pageOpenRef = useRef(pageOpen);
+	const prevCanvasesRef = useRef([]);
+	const nextCanvasesRef = useRef([]);
+	const hasDrawnRef = useRef(false);
+	const lastRenderedUrlRef = useRef('');
+	const transitionRafRef = useRef(0);
+	const pauseTimerRef = useRef(0);
 
 	const playState = useRef(isPlayerPlaying());
 
+	const syncPausedState = React.useCallback((immediate = false) => {
+		if (pauseTimerRef.current) {
+			window.clearTimeout(pauseTimerRef.current);
+			pauseTimerRef.current = 0;
+		}
+		if (!pageOpenRef.current) {
+			fluidContainer.current?.classList.add("paused");
+			return;
+		}
+		if (playState.current) {
+			fluidContainer.current?.classList.remove("paused");
+			return;
+		}
+		if (immediate) {
+			fluidContainer.current?.classList.add("paused");
+			return;
+		}
+		// Briefly debounce pause state so track-switch buffering does not stutter rotation.
+		pauseTimerRef.current = window.setTimeout(() => {
+			pauseTimerRef.current = 0;
+			if (!playState.current || !pageOpenRef.current) {
+				fluidContainer.current?.classList.add("paused");
+			}
+		}, 350);
+	}, []);
+
 	useEffect(() => {
 		pageOpenRef.current = pageOpen;
+		if (!pageOpen && transitionRafRef.current) {
+			cancelAnimationFrame(transitionRafRef.current);
+			transitionRafRef.current = 0;
+			const canvasRefs = [canvas1, canvas2, canvas3, canvas4, backdropCanvas];
+			const nextCanvases = nextCanvasesRef.current;
+			if (hasDrawnRef.current && nextCanvases.length === 5) {
+				for (let i = 0; i < 5; i++) {
+					const ctx = canvasRefs[i].current?.getContext('2d');
+					if (ctx) {
+						ctx.globalAlpha = 1;
+						ctx.clearRect(0, 0, 100, 100);
+						ctx.drawImage(nextCanvases[i], 0, 0);
+					}
+				}
+			}
+		}
 	}, [pageOpen]);
 
 	const onPlayStateChange = (id, state) => {
 		playState.current = getIsPlayingFromPlayStateEvent(state) ?? isPlayerPlaying();
 		setSongId(id);
-		fluidContainer.current?.classList.toggle("paused", !playState.current || !pageOpenRef.current);
+		syncPausedState(false);
 	};
 
 	useEffect(() => {
-		fluidContainer.current?.classList.toggle("paused", !playState.current || !pageOpen);
-	}, [songId, pageOpen]);
+		syncPausedState(!pageOpen);
+	}, [songId, pageOpen, syncPausedState]);
 
 	useEffect(() => {
 		appendRegisterCall(
@@ -158,49 +223,146 @@ function FluidBackground(props) {
 	}, []);
 
 	useEffect(() => {
-		const canvasRefs = [canvas1, canvas2, canvas3, canvas4];
-		for (const ref of canvasRefs) {
-			const ctx = ref.current?.getContext('2d');
+		const createOffscreen = () => {
+			const c = document.createElement('canvas');
+			c.width = 100;
+			c.height = 100;
+			return c;
+		};
+		prevCanvasesRef.current = Array.from({ length: 5 }, createOffscreen);
+		nextCanvasesRef.current = Array.from({ length: 5 }, () => {
+			const c = createOffscreen();
+			const ctx = c.getContext('2d');
 			if (ctx) ctx.filter = 'blur(5px)';
-		}
+			return c;
+		});
+
+		const canvasRefs = [canvas1, canvas2, canvas3, canvas4, backdropCanvas];
 		return () => {
+			if (transitionRafRef.current) {
+				cancelAnimationFrame(transitionRafRef.current);
+				transitionRafRef.current = 0;
+			}
+			if (pauseTimerRef.current) {
+				window.clearTimeout(pauseTimerRef.current);
+				pauseTimerRef.current = 0;
+			}
 			for (const ref of canvasRefs) {
 				if (ref.current) {
 					ref.current.width = 0;
 					ref.current.height = 0;
 				}
 			}
+			for (const c of [...prevCanvasesRef.current, ...nextCanvasesRef.current]) {
+				c.width = 0;
+				c.height = 0;
+			}
+			prevCanvasesRef.current = [];
+			nextCanvasesRef.current = [];
+			hasDrawnRef.current = false;
+			lastRenderedUrlRef.current = '';
 		};
 	}, []);
 
 	useEffect(() => {
-		if (!pageOpen || !props.url) return;
+		if (!pageOpen || !props.url || isPlaceholderCoverUrl(props.url)) return;
+		if (hasDrawnRef.current && props.url === lastRenderedUrlRef.current) return;
+
+		let imageCancelled = false;
 		const image = new Image();
 		image.crossOrigin = 'Anonymous';
 		image.onload = () => {
-			if (!canvas1.current || !canvas2.current || !canvas3.current || !canvas4.current) return;
+			if (imageCancelled || !pageOpenRef.current) return;
+			const visibleCanvases = [canvas1.current, canvas2.current, canvas3.current, canvas4.current, backdropCanvas.current];
+			const prevCanvases = prevCanvasesRef.current;
+			const nextCanvases = nextCanvasesRef.current;
+			if (visibleCanvases.some((c) => !c) || prevCanvases.length < 5 || nextCanvases.length < 5) return;
 			const { width, height } = image;
-			if (!width || !height) return;
-			canvas1.current.getContext('2d').drawImage(image, 0, 0, width / 2, height / 2, 0, 0, 100, 100);
-			canvas2.current.getContext('2d').drawImage(image, width / 2, 0, width / 2, height / 2, 0, 0, 100, 100);
-			canvas3.current.getContext('2d').drawImage(image, 0, height / 2, width / 2, height / 2, 0, 0, 100, 100);
-			canvas4.current.getContext('2d').drawImage(image, width / 2, height / 2, width / 2, height / 2, 0, 0, 100, 100);
+			if (!width || !height || width <= 1 || height <= 1) return;
+
+			if (transitionRafRef.current) {
+				cancelAnimationFrame(transitionRafRef.current);
+				transitionRafRef.current = 0;
+			}
+
+			const halfW = width / 2;
+			const halfH = height / 2;
+			const crops = [
+				[0, 0, halfW, halfH],
+				[halfW, 0, halfW, halfH],
+				[0, halfH, halfW, halfH],
+				[halfW, halfH, halfW, halfH],
+				[0, 0, width, height],
+			];
+			// Draw slightly oversized (-10,-10,120,120) so blur(5px) never leaves semi-transparent edges.
+			for (let i = 0; i < 5; i++) {
+				const nCtx = nextCanvases[i].getContext('2d');
+				if (!nCtx) continue;
+				nCtx.clearRect(0, 0, 100, 100);
+				nCtx.drawImage(image, crops[i][0], crops[i][1], crops[i][2], crops[i][3], -10, -10, 120, 120);
+			}
+
+			if (!hasDrawnRef.current) {
+				for (let i = 0; i < 5; i++) {
+					const ctx = visibleCanvases[i].getContext('2d');
+					if (!ctx) continue;
+					ctx.globalAlpha = 1;
+					ctx.clearRect(0, 0, 100, 100);
+					ctx.drawImage(nextCanvases[i], 0, 0);
+				}
+				hasDrawnRef.current = true;
+				lastRenderedUrlRef.current = props.url;
+				return;
+			}
+
+			// Snapshot current displayed frame so rapid skips crossfade from the exact live blend.
+			for (let i = 0; i < 5; i++) {
+				const pCtx = prevCanvases[i].getContext('2d');
+				if (!pCtx) continue;
+				pCtx.globalAlpha = 1;
+				pCtx.clearRect(0, 0, 100, 100);
+				pCtx.drawImage(visibleCanvases[i], 0, 0);
+			}
+			lastRenderedUrlRef.current = props.url;
+
+			const duration = 1200;
+			let startTime = null;
+			const step = (now) => {
+				if (!pageOpenRef.current) {
+					transitionRafRef.current = 0;
+					return;
+				}
+				if (startTime === null) {
+					startTime = now;
+				}
+				const t = Math.max(0, Math.min(1, (now - startTime) / duration));
+				const eased = Math.max(0, Math.min(1, t < 0.5
+					? 4 * t * t * t
+					: 1 - Math.pow(-2 * t + 2, 3) / 2));
+
+				for (let i = 0; i < 5; i++) {
+					const ctx = visibleCanvases[i].getContext('2d');
+					if (!ctx) continue;
+					ctx.globalAlpha = 1;
+					ctx.drawImage(prevCanvases[i], 0, 0);
+					if (eased > 0) {
+						ctx.globalAlpha = eased;
+						ctx.drawImage(nextCanvases[i], 0, 0);
+					}
+					ctx.globalAlpha = 1;
+				}
+
+				if (t < 1) {
+					transitionRafRef.current = requestAnimationFrame(step);
+				} else {
+					transitionRafRef.current = 0;
+				}
+			};
+			transitionRafRef.current = requestAnimationFrame(step);
 		};
 		image.src = props.url;
-		feTurbulence.current?.setAttribute('seed', parseInt(Math.random() * 1000));
-		if (staticFluidStyleRef.current) {
-			staticFluidStyleRef.current.innerHTML = `
-				body.static-fluid .rnp-background-fluid-rect {
-					animation-play-state: paused !important;
-					animation-delay: -${parseInt(Math.random() * 150)}s !important;
-				}
-				body.static-fluid .rnp-background-fluid-rect canvas {
-					animation-play-state: paused !important;
-					animation-delay: -${parseInt(Math.random() * 60)}s !important;
-				}
-			`;
-		}
 		return () => {
+			imageCancelled = true;
 			image.onload = null;
 			image.onerror = null;
 			image.src = '';
@@ -241,60 +403,21 @@ function FluidBackground(props) {
 
 	// Audio-responsive background (For LibVolumeLevelProvider)
 	if (loadedPlugins.LibFrontendPlay) {
-		/*const processor = useRef({});
-		useEffect(() => {
-			processor.current.audioContext = new AudioContext();
-			processor.current.audioSource = null;
-			processor.current.analyser = processor.current.audioContext.createAnalyser();
-			//processor.current.analyser.connect(processor.current.audioContext.destination);
-			processor.current.analyser.fftSize = 512;
-			processor.current.filter = processor.current.audioContext.createBiquadFilter();
-			processor.current.filter.type = 'lowpass';
-			processor.current.bufferLength = processor.current.analyser.frequencyBinCount;
-			processor.current.dataArray = new Float32Array(processor.current.bufferLength);
-		}, []); 
-
-		const onAudioSourceChange = (e) => {
-			processor.current.audio = e.detail;
-			console.log('audio source changed', processor.current.audio);
-			if (!processor.current.audio) return;
-			if (processor.current.audioSource) processor.current.audioSource.disconnect();
-			processor.current.audioSource = processor.current.audioContext.createMediaElementSource(processor.current.audio);
-			processor.current.audioSource.connect(processor.current.filter).connect(processor.current.analyser);
-			processor.current.audioSource.connect(processor.current.audioContext.destination);
-		};
-			
-		useEffect(() => {
-			loadedPlugins.LibFrontendPlay.addEventListener(
-				"updateCurrentAudioPlayer",
-				onAudioSourceChange
-			);
-			return () => {
-				loadedPlugins.LibFrontendPlay.removeEventListener(
-					"updateCurrentAudioPlayer",
-					onAudioSourceChange
-				);
-			}
-		}, []);*/
-
-		
 		const processor = useRef({});
 		useEffect(() => {
-			//processor.current.bufferLength = loadedPlugins.LibFrontendPlay.currentAudioAnalyser.frequencyBinCount;
 			processor.current.bufferLength = 1024;
 			processor.current.dataArray = new Float32Array(processor.current.bufferLength);
-		}, []); 
-
-
+		}, []);
 
 		const request = useRef(0);
 		useEffect(() => {
 			if (!pageOpen) return;
-			const animate = () => {
+			let lastTick = 0;
+			const animate = (now) => {
 				request.current = requestAnimationFrame(animate);
 				if (!pageOpenRef.current || !playState.current) return;
-				//processor.current.analyser.getFloatFrequencyData(processor.current.dataArray);
-				//const max = Math.max(...processor.current.dataArray);
+				if (lastTick !== 0 && now - lastTick < 33) return;
+				lastTick = now;
 				loadedPlugins.LibFrontendPlay.currentAudioAnalyser.getFloatFrequencyData(processor.current.dataArray);
 				let max = -Infinity;
 				for (let i = 0; i < processor.current.dataArray.length; i++) {
@@ -302,15 +425,13 @@ function FluidBackground(props) {
 						max = processor.current.dataArray[i];
 					}
 				}
-				//const percentage = (max - processor.current.analyser.minDecibels) / (processor.current.analyser.maxDecibels - processor.current.analyser.minDecibels);
 				const percentage = Math.pow(1.3, max / 20) * 2 - 1;
-				//console.log(max, percentage, processor.current.audio.volume);
 				setDisplacementScale(Math.min(600, Math.max(200, 800 - percentage * 800)));
 			};
 			request.current = requestAnimationFrame(animate);
 			return () => {
 				cancelAnimationFrame(request.current);
-			}
+			};
 		}, [pageOpen]);
 	}
 	// Audio-responsive background (For LibVolumeLevelProvider)
@@ -372,22 +493,12 @@ function FluidBackground(props) {
 
 	return (
 		<>
-			<style ref={staticFluidStyleRef} type="text/css">
-				{`
-					body.static-fluid .rnp-background-fluid-rect {
-						animation-play-state: paused !important;
-						animation-delay: 0s !important;
-					}
-					body.static-fluid .rnp-background-fluid-rect canvas {
-						animation-play-state: paused !important;
-						animation-delay: 0s !important;
-					}
-				`}
-
+			<style type="text/css">
+				{staticFluidCssRef.current}
 			</style>
 			<svg width="0" height="0" style={{ position: 'absolute' }}>
 				<filter id="fluid-filter" x="-20%" y="-20%" width="140%" height="140%" filterUnits="objectBoundingBox" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-					<feTurbulence ref={feTurbulence} type="fractalNoise" baseFrequency="0.005" numOctaves="1" seed="0"></feTurbulence> 
+					<feTurbulence ref={feTurbulence} type="fractalNoise" baseFrequency="0.005" numOctaves="1" seed={initialSeedRef.current}></feTurbulence> 
 					{
 						props.static ?
 						<feDisplacementMap key={1} in="SourceGraphic" scale="400"></feDisplacementMap> :
@@ -396,7 +507,8 @@ function FluidBackground(props) {
 					{/*<feGaussianBlur stdDeviation="80 60" x="0%" y="0%" width="100%" height="100%" in="" edgeMode="duplicate" result="blur"></feGaussianBlur>*/}
 				</filter>
 			</svg>
-			<div className="rnp-background-fluid" style={{ backgroundImage: `url(${props.url})` }}>
+			<div className="rnp-background-fluid">
+				<canvas ref={backdropCanvas} className="rnp-background-fluid-backdrop" width="100" height="100" />
 				<div className="rnp-background-fluid-rect" ref={fluidContainer} >
 					<canvas ref={canvas1} className="rnp-background-fluid-canvas" canvasID="1" width="100" height="100"/>
 					<canvas ref={canvas2} className="rnp-background-fluid-canvas" canvasID="2" width="100" height="100"/>

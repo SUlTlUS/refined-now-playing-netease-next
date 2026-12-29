@@ -57,6 +57,9 @@ export const chunk = (input, size) => {
 			: [...arr.slice(0, -1), [...arr.slice(-1)[0], item]];
 	}, []);
 };
+export const isPlaceholderCoverUrl = (src) => (
+	!src || src.startsWith('data:image/gif;base64,R0lGODlhAQAB')
+);
 export const copyTextToClipboard = (text) => {
 	const textarea = document.createElement('textarea');
 	textarea.style.position = 'fixed';

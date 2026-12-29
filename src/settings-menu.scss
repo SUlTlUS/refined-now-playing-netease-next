@@ -369,19 +369,3 @@ body:not(.lyric-rotate) .rotate-curvature {
 	margin-bottom: 0;
 	pointer-events: none;
 }
-
-
-/*body.gpu-acceleration-disabled {
-	.rnp-settings-menu {
-		padding-bottom: 80px;
-		&::before {
-			content: 'GPU 渲染已禁用，会影响正常渲染和性能\A请前往网易云音乐设置关闭"禁用 GPU 加速"选项\A如果该选项默认为关，请打开一次后再关闭';
-        	white-space: pre;
-			position: absolute;
-			bottom: 15px;
-			font-size: 16px;
-			opacity: .6;
-			line-height: 1.2;
-		}
-	}
-}*/

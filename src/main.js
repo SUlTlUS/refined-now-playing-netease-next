@@ -893,16 +893,6 @@ const navigateWithinApp = (href) => {
 	return true;
 };
 
-const appendLineText = (container, label, className = '') => {
-	const text = document.createElement('span');
-	text.textContent = label;
-	if (className) {
-		text.className = className;
-	}
-	container.appendChild(text);
-	return text;
-};
-
 const appendLineSeparator = (container, label = '/', className = 'rnp-line-separator') => {
 	const separator = document.createElement('span');
 	separator.textContent = label;
@@ -973,95 +963,6 @@ const activateNativeNavigationTarget = (target, { allowHidden = false } = {}) =>
 
 const clickNativeNavigationTarget = (target) => {
 	return activateNativeNavigationTarget(target);
-};
-
-const clickNativePageJumpTarget = (target) => {
-	if (!target) {
-		return false;
-	}
-	restoreNativeNowPlayingPage();
-	return clickDomElement(target, getElementCenterPoint(target));
-};
-
-const revealNativeNowPlayingPageForJump = (target) => {
-	const page = target?.closest?.('#root .g-single');
-	if (!page || page.closest?.(`#${RNP_VIEW_ID}`)) {
-		return;
-	}
-	page.classList.add('z-show');
-	page.removeAttribute('aria-hidden');
-	if (page.dataset.rnpHidden === 'true') {
-		delete page.dataset.rnpHidden;
-	}
-	page.style.removeProperty('visibility');
-	page.style.removeProperty('pointer-events');
-	page.style.removeProperty('opacity');
-};
-
-const getReactProps = (element) => {
-	if (!element) {
-		return null;
-	}
-	const reactPropsKey = Object.keys(element).find((key) => (
-		key.startsWith('__reactProps$')
-		|| key.startsWith('__reactEventHandlers$')
-	));
-	return reactPropsKey ? element[reactPropsKey] : null;
-};
-
-const createSyntheticNativeEvent = (target, type = 'click') => {
-	let defaultPrevented = false;
-	let propagationStopped = false;
-	return {
-		type,
-		target,
-		currentTarget: target,
-		nativeEvent: new MouseEvent(type, {
-			bubbles: true,
-			cancelable: true,
-			composed: true,
-			view: window,
-			button: 0,
-			...getElementCenterPoint(target),
-		}),
-		preventDefault() {
-			defaultPrevented = true;
-		},
-		stopPropagation() {
-			propagationStopped = true;
-		},
-		stopImmediatePropagation() {
-			propagationStopped = true;
-		},
-		isDefaultPrevented() {
-			return defaultPrevented;
-		},
-		isPropagationStopped() {
-			return propagationStopped;
-		},
-		persist() {},
-	};
-};
-
-const invokeReactJumpHandler = (target) => {
-	for (let node = target; node && node !== document.body; node = node.parentElement) {
-		if (node.closest?.(`#${RNP_VIEW_ID}`)) {
-			return false;
-		}
-		const props = getReactProps(node);
-		const handler = props?.onClick ?? props?.onMouseUp ?? props?.onPointerUp;
-		if (typeof handler !== 'function') {
-			continue;
-		}
-		try {
-			revealNativeNowPlayingPageForJump(node);
-			handler.call(node, createSyntheticNativeEvent(node, 'click'));
-			return true;
-		} catch (error) {
-			console.debug('Failed to invoke native React jump handler', error);
-		}
-	}
-	return false;
 };
 
 const getNativeJumpDescriptor = (element) => normalizeComparableText([
@@ -1135,72 +1036,6 @@ const findNativeArtistJumpTarget = (artist) => {
 	return [...scoredTargets.entries()]
 		.sort((first, second) => second[1] - first[1])
 		.map(([target]) => target)[0] ?? null;
-};
-
-const findNativeAlbumJumpTarget = (album) => {
-	const albumName = normalizeComparableText(album?.name);
-	const albumId = normalizeComparableText(album?.id);
-	const candidates = sortElementsByPosition(
-		Array.from(document.querySelectorAll('#root .g-single ul.info-line > li.info.album > span.link[_nk], #root .g-single ul.info-line > li.info.album span.link[_nk]'))
-			.filter((element) => (
-				!element.closest(`#${RNP_VIEW_ID}`)
-				&& normalizeText(element.textContent || element.getAttribute?.('title'))
-			))
-	);
-	const scoredTargets = new Map();
-
-	for (const element of candidates) {
-		const text = getNativeJumpText(element);
-		const descriptor = getNativeJumpDescriptor(element);
-		if (
-			(albumName || albumId)
-			&&
-			(albumName && !text.includes(albumName) && !descriptor.includes(albumName))
-			&& (!albumId || !descriptor.includes(albumId))
-		) {
-			continue;
-		}
-
-		const target = element.matches?.('ul.info-line > li.info.album > span.link[_nk], ul.info-line > li.info.album span.link[_nk]')
-			? element
-			: null;
-		if (!target || target.closest?.(`#${RNP_VIEW_ID}`) || scoredTargets.has(target)) {
-			continue;
-		}
-
-		const targetText = getNativeJumpText(target);
-		const targetDescriptor = getNativeJumpDescriptor(target);
-		let score = 0;
-		if (target.matches?.('ul.info-line > li.info.album > span.link[_nk]')) {
-			score += 60;
-		}
-		if (target.closest?.('.g-single')?.dataset?.rnpHidden === 'true') {
-			score += 18;
-		}
-		if (albumName && targetText === albumName) {
-			score += 30;
-		} else if (albumName && (targetText.includes(albumName) || text.includes(albumName))) {
-			score += 14;
-		}
-		if (albumId && targetDescriptor.includes(albumId)) {
-			score += 16;
-		}
-		if (target.matches?.('[_nk]')) {
-			score += 10;
-		}
-		if (target.matches?.('.link') || target.closest?.('ul.info-line > li.info.album')) {
-			score += 8;
-		}
-		if (score > 0) {
-			scoredTargets.set(target, score);
-		}
-	}
-
-	return [...scoredTargets.entries()]
-		.sort((first, second) => second[1] - first[1])
-		.map(([target]) => target)[0]
-		?? candidates.find((element) => element.matches?.('ul.info-line > li.info.album > span.link[_nk]'))
-		?? null;
 };
 
 const findNativeArtistTarget = (artist) => {
@@ -1728,6 +1563,7 @@ const applyV3LyricPageAlignment = () => {
 	page.style.setProperty('--rnp-v3-side-offset-x', `${sideOffsetX}px`);
 };
 
+let lastV3LyricPageSignature = '';
 const updateV3LyricPageInfo = () => {
 	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
 		return;
@@ -1746,11 +1582,34 @@ const updateV3LyricPageInfo = () => {
 			}
 		});
 	}
+	const commentSelector = 'footer [title*="评论"], footer [aria-label*="评论"], footer #btn_pc_minibar_comment';
+	const hasCommentButton = Boolean(document.querySelector(commentSelector));
+	const artistsSignature = info.artists.map((artist) => `${artist.id || ''}:${artist.name || ''}`).join('|');
+	const nextSignature = [
+		info.songId,
+		info.title,
+		info.alias,
+		info.artistText,
+		artistsSignature,
+		info.album.id,
+		info.album.name,
+		info.coverUrl,
+		hasCommentButton ? '1' : '0',
+	].join('\u001f');
+
+	const playfrom = page.querySelector('.info .playfrom');
+	if (
+		nextSignature === lastV3LyricPageSignature
+		&& (!playfrom || playfrom.childElementCount > 0)
+	) {
+		return;
+	}
+	lastV3LyricPageSignature = nextSignature;
+
 	const headerName = page.querySelector('.g-singlec-hd .wrap .name');
 	const headerLyric = page.querySelector('.g-singlec-hd .wrap .lyric');
 	const titleInner = page.querySelector('.title .name .name-inner');
 	const alias = page.querySelector('.info .alias');
-	const playfrom = page.querySelector('.info .playfrom');
 	const coverImage = page.querySelector('.n-single .cdimg img');
 
 	if (headerName) {
@@ -1813,8 +1672,7 @@ const updateV3LyricPageInfo = () => {
 		);
 
 		const sourceLine = document.createElement('li');
-		const commentSelector = 'footer [title*="评论"], footer [aria-label*="评论"], footer #btn_pc_minibar_comment';
-		if (document.querySelector(commentSelector)) {
+		if (hasCommentButton) {
 			appendLineLink(sourceLine, '评论', {
 				onNavigate: () => {
 					const target = document.querySelector(commentSelector);
@@ -2590,6 +2448,7 @@ const createV3LyricPage = () => {
 		return getV3LyricPage();
 	}
 
+	lastV3LyricPageSignature = '';
 	const view = document.createElement('div');
 	view.id = RNP_VIEW_ID;
 	view.innerHTML = `
@@ -2762,13 +2621,19 @@ const injectV3LyricPage = async () => {
 		return;
 	}
 
+	let lastBoundLyricPageButton = null;
+	let bindLyricPageButtonTimer = 0;
 	const bindCurrentV3LyricPageButton = () => {
+		if (lastBoundLyricPageButton?.isConnected) {
+			return false;
+		}
 		const lyricPageButton = document.querySelector('.miniVinylWrapper');
 		if (!lyricPageButton) {
 			return false;
 		}
 
 		const didBind = bindV3LyricPageButton(lyricPageButton);
+		lastBoundLyricPageButton = lyricPageButton;
 		hasInjectedV3LyricPage = hasInjectedV3LyricPage || didBind;
 		return didBind;
 	};
@@ -2777,7 +2642,13 @@ const injectV3LyricPage = async () => {
 	bindCurrentV3LyricPageButton();
 
 	v3LyricPageButtonObserver = new MutationObserver(() => {
-		bindCurrentV3LyricPageButton();
+		if (lastBoundLyricPageButton?.isConnected || bindLyricPageButtonTimer) {
+			return;
+		}
+		bindLyricPageButtonTimer = window.setTimeout(() => {
+			bindLyricPageButtonTimer = 0;
+			bindCurrentV3LyricPageButton();
+		}, 100);
 	});
 	v3LyricPageButtonObserver.observe(document.body, { childList: true, subtree: true });
 };
@@ -3300,10 +3171,13 @@ const addFullScreenButton = () => {
 		const currentTime = new Date();
 		const hours = String(currentTime.getHours()).padStart(2, '0');
 		const minutes = String(currentTime.getMinutes()).padStart(2, '0');
-		fullScreenClock.textContent = `${hours}:${minutes}`;
+		const nextText = `${hours}:${minutes}`;
+		if (fullScreenClock.textContent !== nextText) {
+			fullScreenClock.textContent = nextText;
+		}
 	};
 	updateClock();
-	setInterval(updateClock, 1000);
+	setInterval(updateClock, 5000);
 	document.body.appendChild(fullScreenClock);
 };
 
@@ -3498,19 +3372,31 @@ plugin.onLoad(async (p) => {
 	};
 
 	syncV3LyricPageState();
+	let openRecalcTimerIds = [];
+	const clearOpenRecalcTimers = () => {
+		openRecalcTimerIds.forEach((timerId) => clearTimeout(timerId));
+		openRecalcTimerIds = [];
+	};
+	const scheduleOpenRecalc = () => {
+		clearOpenRecalcTimers();
+		[0, 180, 480].forEach((delay) => {
+			openRecalcTimerIds.push(setTimeout(() => {
+				if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) return;
+				window.dispatchEvent(new Event('recalc-lyrics'));
+				window.dispatchEvent(new Event('recalc-title'));
+				recalculateTitleSize(true);
+				calcTitleScroll();
+			}, delay));
+		});
+	};
 	document.addEventListener('lyrics-updated', scheduleV3LyricPageInfoUpdate);
 	window.addEventListener('rnp-lyric-page-opened', () => {
 		syncV3LyricPageState();
 		scheduleV3LyricPageInfoUpdate();
-		for (let i = 0; i < 6; i++) {
-			setTimeout(() => {
-				window.dispatchEvent(new Event('recalc-lyrics'));
-				recalculateTitleSize(true);
-				calcTitleScroll();
-			}, 50 * i);
-		}
+		scheduleOpenRecalc();
 	});
 	window.addEventListener('rnp-lyric-page-closed', () => {
+		clearOpenRecalcTimers();
 		syncV3LyricPageState();
 	});
 
@@ -3537,12 +3423,9 @@ plugin.onLoad(async (p) => {
 		if (hasClass !== previousHasClass) {
 			previousHasClass = hasClass;
 			if (hasClass) {
-				for (let i = 0; i < 10; i++) {
-					setTimeout(() => {
-						window.dispatchEvent(new Event('recalc-lyrics'));
-						window.dispatchEvent(new Event('recalc-title'));
-					}, 50 * i);
-				}
+				scheduleOpenRecalc();
+			} else {
+				clearOpenRecalcTimers();
 			}
 		}
 	}).observe(document.body, { attributes: true, attributeFilter: ['class'] });
