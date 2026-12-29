@@ -53,22 +53,34 @@ accentColorCanvas.width = ACCENT_COLOR_SAMPLE_SIZE;
 accentColorCanvas.height = ACCENT_COLOR_SAMPLE_SIZE;
 let lastDom = null;
 const calcAccentColor = (dom) => {
+	if (!dom?.complete || !dom.naturalWidth || !dom.naturalHeight) {
+		return;
+	}
 	lastDom = dom;
 
 	const ctx = accentColorCanvas.getContext('2d', { willReadFrequently: true });
-	ctx.clearRect(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE);
-	ctx.drawImage(
-		dom,
-		0,
-		0,
-		dom.naturalWidth,
-		dom.naturalHeight,
-		0,
-		0,
-		ACCENT_COLOR_SAMPLE_SIZE,
-		ACCENT_COLOR_SAMPLE_SIZE
-	);
-	const imageData = ctx.getImageData(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE).data;
+	if (!ctx) {
+		return;
+	}
+	let imageData;
+	try {
+		ctx.clearRect(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE);
+		ctx.drawImage(
+			dom,
+			0,
+			0,
+			dom.naturalWidth,
+			dom.naturalHeight,
+			0,
+			0,
+			ACCENT_COLOR_SAMPLE_SIZE,
+			ACCENT_COLOR_SAMPLE_SIZE
+		);
+		imageData = ctx.getImageData(0, 0, ACCENT_COLOR_SAMPLE_SIZE, ACCENT_COLOR_SAMPLE_SIZE).data;
+	} catch (error) {
+		console.debug('Failed to sample accent color', error);
+		return;
+	}
 	const pixels = new Array(ACCENT_COLOR_SAMPLE_SIZE * ACCENT_COLOR_SAMPLE_SIZE);
 	for (let i = 0, pixelIndex = 0; i < imageData.length; i += 4, pixelIndex++) {
 		pixels[pixelIndex] = (
@@ -114,6 +126,9 @@ const recalcAccentColor = () => {
 
 let lastCDImage = '';
 const updateCDImage = () => {
+	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+		return;
+	}
 	if (!document.querySelector('.g-single')) {
 		return;
 	}
@@ -325,6 +340,56 @@ const RNP_VIEW_ID = 'rnp-view';
 const RNP_PAGE_OPEN_CLASS = 'rnp-lyric-page-open';
 const RNP_WINDOW_TOOLS_VISIBLE_CLASS = 'rnp-window-tools-visible';
 const RNP_CONTROL_THUMB_VISIBLE_CLASS = 'rnp-control-thumb-visible';
+const RNP_SETTINGS_OPEN_CLASS = 'rnp-settings-open';
+const RNP_TOUCH_REVEAL_CLASS = 'rnp-touch-reveal';
+const RNP_TOUCH_REVEAL_DURATION_MS = 6000;
+
+let rnpTouchRevealTimer = 0;
+let lastPointerWasTouch = false;
+
+document.addEventListener('pointerdown', (event) => {
+	lastPointerWasTouch = (event.pointerType === 'touch' || event.pointerType === 'pen');
+}, { capture: true, passive: true });
+document.addEventListener('touchstart', () => {
+	lastPointerWasTouch = true;
+}, { capture: true, passive: true });
+
+const clearRnpTouchReveal = (view = getRnpView()) => {
+	if (rnpTouchRevealTimer) {
+		window.clearTimeout(rnpTouchRevealTimer);
+		rnpTouchRevealTimer = 0;
+	}
+	view?.classList?.remove(RNP_TOUCH_REVEAL_CLASS);
+};
+
+const showRnpTouchReveal = (view = getRnpView()) => {
+	if (!view) {
+		return;
+	}
+	view.classList.add(RNP_TOUCH_REVEAL_CLASS);
+	if (rnpTouchRevealTimer) {
+		window.clearTimeout(rnpTouchRevealTimer);
+	}
+	const scheduleHide = () => {
+		rnpTouchRevealTimer = window.setTimeout(() => {
+			rnpTouchRevealTimer = 0;
+			if (view.classList.contains(RNP_SETTINGS_OPEN_CLASS)) {
+				scheduleHide();
+				return;
+			}
+			view.classList.remove(RNP_TOUCH_REVEAL_CLASS);
+		}, RNP_TOUCH_REVEAL_DURATION_MS);
+	};
+	scheduleHide();
+};
+
+const syncRnpSettingsState = (view = getRnpView()) => {
+	const input = document.getElementById('rnp-settings');
+	const isOpen = Boolean(input?.checked);
+	view?.classList?.toggle(RNP_SETTINGS_OPEN_CLASS, isOpen);
+	view?.querySelector('.rnp-window-tool-settings')?.classList?.toggle('is-active', isOpen);
+	return isOpen;
+};
 const NATIVE_LYRIC_PAGE_BUTTON_SELECTOR = '.miniVinylWrapper';
 const NATIVE_BOTTOM_BAR_SELECTOR = 'footer';
 const NATIVE_WINDOW_CONTROL_SELECTOR = '.m-winctrl';
@@ -1664,6 +1729,9 @@ const applyV3LyricPageAlignment = () => {
 };
 
 const updateV3LyricPageInfo = () => {
+	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+		return;
+	}
 	const page = document.querySelector(`#${RNP_VIEW_ID} .g-single`);
 	if (!page) {
 		return;
@@ -1759,13 +1827,37 @@ const updateV3LyricPageInfo = () => {
 			appendLineSeparator(sourceLine, ' · ');
 		}
 		sourceLine.classList.add('rnp-song-id-line');
-		appendLineLink(
-			sourceLine,
-			info.songId ? `歌曲 ID ${info.songId}` : '网易云音乐',
-			{
-				href: info.songId ? `#/m/song/?id=${info.songId}` : '',
-			}
-		);
+		const songIdText = info.songId ? String(info.songId) : '';
+		if (songIdText) {
+			let copyResetTimer = 0;
+			const songIdLink = appendLineLink(
+				sourceLine,
+				`歌曲 ID ${songIdText}`,
+				{
+					className: 'rnp-song-id-link',
+					onNavigate: () => {
+						copyTextToClipboard(songIdText);
+						const labelEl = songIdLink.querySelector('span');
+						if (labelEl) {
+							labelEl.textContent = `已复制 ID ${songIdText}`;
+							if (copyResetTimer) {
+								window.clearTimeout(copyResetTimer);
+							}
+							copyResetTimer = window.setTimeout(() => {
+								copyResetTimer = 0;
+								if (labelEl.isConnected) {
+									labelEl.textContent = `歌曲 ID ${songIdText}`;
+								}
+							}, 1500);
+						}
+						return true;
+					},
+				}
+			);
+			songIdLink.title = '点击复制歌曲 ID';
+		} else {
+			appendLineLink(sourceLine, '网易云音乐');
+		}
 
 		playfrom.appendChild(artistLine);
 		playfrom.appendChild(albumLine);
@@ -1785,12 +1877,18 @@ const updateV3LyricPageInfo = () => {
 
 let v3LyricPageUpdateTimer = 0;
 const scheduleV3LyricPageInfoUpdate = () => {
-	if (!document.body.classList.contains(RNP_PAGE_OPEN_CLASS) || v3LyricPageUpdateTimer) return;
+	if (document.hidden || !document.body.classList.contains(RNP_PAGE_OPEN_CLASS) || v3LyricPageUpdateTimer) return;
 	v3LyricPageUpdateTimer = window.setTimeout(() => {
 		v3LyricPageUpdateTimer = 0;
-		if (document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) updateV3LyricPageInfo();
+		if (!document.hidden && document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) updateV3LyricPageInfo();
 	}, 0);
 };
+
+document.addEventListener('visibilitychange', () => {
+	if (!document.hidden && document.body.classList.contains(RNP_PAGE_OPEN_CLASS)) {
+		scheduleV3LyricPageInfoUpdate();
+	}
+});
 
 const getV3LyricPage = () => document.querySelector(`#${RNP_VIEW_ID} .g-single`);
 const getRnpView = () => document.getElementById(RNP_VIEW_ID);
@@ -1799,8 +1897,11 @@ let ensureV3LyricPagePatched = async () => getV3LyricPage();
 let pendingCloseAfterNativeMenu = false;
 let pendingCloseAfterNativeMenuTimer = 0;
 
-const resetRnpEdgeRevealState = (view = getRnpView()) => {
+const resetRnpEdgeRevealState = (view = getRnpView(), { keepTouchReveal = false } = {}) => {
 	view?.classList?.remove(RNP_WINDOW_TOOLS_VISIBLE_CLASS, RNP_CONTROL_THUMB_VISIBLE_CLASS);
+	if (!keepTouchReveal) {
+		clearRnpTouchReveal(view);
+	}
 };
 
 const isPointInsideExpandedRect = (clientX, clientY, rect, marginX = 0, marginY = marginX) => {
@@ -1843,11 +1944,12 @@ const updateRnpEdgeRevealState = (event, view = getRnpView()) => {
 	const relativeY = event.clientY - rect.top;
 	const topHotzoneHeight = Math.min(Math.max(rect.height * 0.1, 76), 112);
 	const bottomHotzoneHeight = Math.min(Math.max(rect.height * 0.12, 92), 132);
-	const rightHotzoneWidth = Math.min(Math.max(rect.width * 0.18, 148), 236);
+	const rightHotzoneWidth = Math.min(Math.max(rect.width * 0.22, 180), 270);
 	const windowTools = view.querySelector('.rnp-window-tools');
 	const controlThumb = view.querySelector('.rnp-control-thumb');
 	const showWindowTools = (
-		(relativeY >= 0 && relativeY <= topHotzoneHeight && relativeX >= (rect.width - rightHotzoneWidth))
+		view.classList.contains(RNP_SETTINGS_OPEN_CLASS)
+		|| (relativeY >= 0 && relativeY <= topHotzoneHeight && relativeX >= (rect.width - rightHotzoneWidth))
 		|| isPointNearElement(event.clientX, event.clientY, windowTools, 24, 18)
 	);
 	const showControlThumb = (
@@ -1922,6 +2024,9 @@ const openRnpLyricPage = () => {
 	resetRnpEdgeRevealState();
 	document.body.classList.add(RNP_PAGE_OPEN_CLASS);
 	syncV3LyricPageState();
+	if (lastPointerWasTouch) {
+		showRnpTouchReveal(getRnpView());
+	}
 	suppressNativeNowPlayingPage();
 	void ensureV3LyricPagePatched()
 		.catch((error) => {
@@ -1936,6 +2041,11 @@ const openRnpLyricPage = () => {
 const closeRnpLyricPage = () => {
 	nativeNowPlayingSuppressionTimerIds.forEach((timerId) => clearTimeout(timerId));
 	nativeNowPlayingSuppressionTimerIds = [];
+	const settingsInput = document.getElementById('rnp-settings');
+	if (settingsInput?.checked) {
+		settingsInput.checked = false;
+	}
+	syncRnpSettingsState();
 	document.body.classList.remove(RNP_PAGE_OPEN_CLASS);
 	resetRnpEdgeRevealState();
 	syncV3LyricPageState();
@@ -2420,6 +2530,27 @@ const syncRnpPageWindowTools = (view) => {
 	view.querySelectorAll('.rnp-window-tool-close').forEach((button) => {
 		button.remove();
 	});
+	if (windowTools && !windowTools.querySelector('.rnp-window-tool-settings')) {
+		const settingsButton = document.createElement('button');
+		settingsButton.type = 'button';
+		settingsButton.className = 'rnp-window-tool rnp-window-tool-settings';
+		settingsButton.title = '设置';
+		settingsButton.setAttribute('aria-label', '设置');
+		windowTools.insertBefore(settingsButton, windowTools.firstChild);
+	}
+	const settingsButton = view.querySelector('.rnp-window-tool-settings');
+	if (settingsButton && settingsButton.dataset.rnpSettingsBound !== 'true') {
+		settingsButton.dataset.rnpSettingsBound = 'true';
+		settingsButton.addEventListener('click', (event) => {
+			suppressEventAndBlur(event);
+			const input = document.getElementById('rnp-settings');
+			if (input) {
+				input.click();
+				syncRnpSettingsState(view);
+			}
+		});
+	}
+	syncRnpSettingsState(view);
 	const maximizeButton = view.querySelector('.rnp-window-tool-maximize');
 	maximizeButton?.setAttribute('title', '最大化 / 还原');
 	maximizeButton?.setAttribute('aria-label', '最大化 / 还原');
@@ -2455,7 +2586,7 @@ const createV3LyricPage = () => {
 	if (existingView) {
 		existingView.querySelector('.g-singlec-hd')?.remove();
 		syncRnpPageWindowTools(existingView);
-		resetRnpEdgeRevealState(existingView);
+		resetRnpEdgeRevealState(existingView, { keepTouchReveal: true });
 		return getV3LyricPage();
 	}
 
@@ -2465,6 +2596,7 @@ const createV3LyricPage = () => {
 		<div class="rnp-window-topbar">
 			<div class="rnp-window-drag-region" aria-hidden="true"></div>
 			<div class="rnp-window-tools">
+				<button type="button" class="rnp-window-tool rnp-window-tool-settings" title="设置" aria-label="设置"></button>
 				<button type="button" class="rnp-window-tool rnp-window-tool-minimize" title="最小化" aria-label="最小化"></button>
 				<button type="button" class="rnp-window-tool rnp-window-tool-maximize" title="窗口缩放" aria-label="窗口缩放"></button>
 				<button type="button" class="rnp-window-tool rnp-window-tool-close" title="关闭窗口" aria-label="关闭窗口"></button>
@@ -2533,11 +2665,28 @@ const createV3LyricPage = () => {
 	`;
 	document.body.prepend(view);
 	syncRnpPageWindowTools(view);
+	view.addEventListener('pointerdown', (event) => {
+		if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+			showRnpTouchReveal(view);
+		}
+	}, { passive: true });
+	view.addEventListener('touchstart', () => {
+		showRnpTouchReveal(view);
+	}, { passive: true });
 	view.addEventListener('pointermove', (event) => {
+		if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+			return;
+		}
+		if (event.pointerType === 'mouse') {
+			clearRnpTouchReveal(view);
+		}
 		updateRnpEdgeRevealState(event, view);
 	});
-	view.addEventListener('pointerleave', () => {
-		resetRnpEdgeRevealState(view);
+	view.addEventListener('pointerleave', (event) => {
+		if (event.pointerType && event.pointerType !== 'mouse') {
+			return;
+		}
+		resetRnpEdgeRevealState(view, { keepTouchReveal: false });
 	});
 	view.querySelector('.rnp-control-thumb')?.addEventListener('click', (event) => {
 		suppressEventAndBlur(event);
@@ -3047,8 +3196,13 @@ const addSettingsMenu = async () => {
 			});
 			setActive(name);
 		});
-		menu.querySelector('input.rnp-settings').addEventListener('click', () => {
+		const settingsInput = menu.querySelector('input.rnp-settings');
+		settingsInput?.addEventListener('click', () => {
 			container.dispatchEvent(new Event('scroll'));
+			syncRnpSettingsState();
+		});
+		settingsInput?.addEventListener('change', () => {
+			syncRnpSettingsState();
 		});
 	};
 
@@ -3140,6 +3294,9 @@ const addFullScreenButton = () => {
 	const fullScreenClock = document.createElement('div');
 	fullScreenClock.classList.add('rnp-full-screen-clock');
 	const updateClock = () => {
+		if (document.hidden || !document.body.classList.contains('rnp-full-screen')) {
+			return;
+		}
 		const currentTime = new Date();
 		const hours = String(currentTime.getHours()).padStart(2, '0');
 		const minutes = String(currentTime.getMinutes()).padStart(2, '0');

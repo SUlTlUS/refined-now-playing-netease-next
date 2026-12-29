@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (leave empty to read from src/manifest.json)'
+        required: false
+        default: ''
+        type: string
+      sync_dist:
+        description: 'Commit and push updated src/manifest.json and dist/ back to branch'
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: 'Mark release as prerelease'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Resolve version and release notes
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const manifestPath = 'src/manifest.json';
+          const manifestRaw = fs.readFileSync(manifestPath, 'utf8');
+          const manifest = JSON.parse(manifestRaw);
+
+          const semverRe = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+          let version = (process.env.INPUT_VERSION || '').trim().replace(/^v/i, '');
+          if (version) {
+            if (!semverRe.test(version)) {
+              throw new Error(`Invalid semver version: ${version}`);
+            }
+            if (manifest.version !== version) {
+              const updated = manifestRaw.replace(/("version"\s*:\s*")([^"]+)(")/, `$1${version}$3`);
+              if (updated === manifestRaw) {
+                throw new Error('Failed to update version field in src/manifest.json');
+              }
+              fs.writeFileSync(manifestPath, updated, 'utf8');
+            }
+          } else {
+            version = String(manifest.version || '').trim().replace(/^v/i, '');
+          }
+
+          if (!version || !semverRe.test(version)) {
+            throw new Error('Could not resolve a valid semver version from src/manifest.json');
+          }
+
+          const pluginName = manifest.name || 'RefinedNowPlayingNext';
+          const tag = `v${version}`;
+          const assetName = `${pluginName}-${version}.plugin`;
+
+          let hasNotes = false;
+          if (fs.existsSync('src/whats-new.json')) {
+            const changelog = JSON.parse(fs.readFileSync('src/whats-new.json', 'utf8'));
+            const entry = Array.isArray(changelog)
+              ? changelog.find((item) => String(item.version || '').replace(/^v/i, '') === version)
+              : null;
+            if (entry && Array.isArray(entry.changes) && entry.changes.length > 0) {
+              const lines = [`## ${tag}`, ''];
+              const labelMap = { add: '新增', fix: '修复', optimize: '优化', remove: '移除', revert: '回退' };
+              for (const change of entry.changes) {
+                const kind = labelMap[change[0]] || change[0];
+                const text = change[1];
+                const mark = change[2] ? '**' : '';
+                lines.push(`- [${kind}] ${mark}${text}${mark}`);
+              }
+              fs.writeFileSync('RELEASE_NOTES.md', lines.join('\n') + '\n', 'utf8');
+              hasNotes = true;
+            }
+          }
+
+          const out = [
+            `version=${version}`,
+            `tag=${tag}`,
+            `plugin_name=${pluginName}`,
+            `asset_name=${assetName}`,
+            `has_notes=${hasNotes ? 'true' : 'false'}`,
+          ].join('\n') + '\n';
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
+          console.log('Resolved release metadata:\n' + out);
+          EOF
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run local lyrics tests
+        run: npm run test:local-lyrics
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Validate dist and package plugin
+        env:
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+        run: |
+          for f in dist/main.js dist/manifest.json dist/preview.webp; do
+            test -f "$f" || { echo "Missing $f" >&2; exit 1; }
+          done
+          (cd dist && zip -r "../${ASSET_NAME}" main.js manifest.json preview.webp)
+
+      - name: Sync src/manifest.json and dist/ back to branch
+        id: sync
+        if: ${{ inputs.sync_dist }}
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/manifest.json dist/
+          if git diff --cached --quiet; then
+            echo "No changes to sync in src/manifest.json or dist/"
+          else
+            git commit -m "chore(release): v${VERSION}"
+            git push origin "HEAD:${REF_NAME}"
+          fi
+          echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          HAS_NOTES: ${{ steps.meta.outputs.has_notes }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          TARGET_SHA: ${{ steps.sync.outputs.target_sha || github.sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET_NAME" --clobber
+            EDIT_ARGS=(--title "$TAG" --prerelease="$PRERELEASE")
+            if [ "$HAS_NOTES" = "true" ]; then
+              EDIT_ARGS+=(--notes-file RELEASE_NOTES.md)
+            fi
+            gh release edit "$TAG" "${EDIT_ARGS[@]}"
+          else
+            CREATE_ARGS=(--title "$TAG" --target "$TARGET_SHA")
+            if [ "$HAS_NOTES" = "true" ]; then
+              CREATE_ARGS+=(--notes-file RELEASE_NOTES.md)
+            else
+              CREATE_ARGS+=(--generate-notes)
+            fi
+            if [ "$PRERELEASE" = "true" ]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "$ASSET_NAME" "${CREATE_ARGS[@]}"
+          fi

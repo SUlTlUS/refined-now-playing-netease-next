@@ -105,7 +105,11 @@ function GradientBackground(props) {
 			setGradient(getGradientFromPalette(palette));
 		};
 		image.src = props.url;
-		return () => { image.onload = null; };
+		return () => {
+			image.onload = null;
+			image.onerror = null;
+			image.src = '';
+		};
 	}, [props.url, pageOpen]);
 
 	return (
@@ -131,12 +135,12 @@ function FluidBackground(props) {
 	const onPlayStateChange = (id, state) => {
 		playState.current = getIsPlayingFromPlayStateEvent(state) ?? isPlayerPlaying();
 		setSongId(id);
-		fluidContainer.current.classList.toggle("paused", !playState.current);
+		fluidContainer.current?.classList.toggle("paused", !playState.current || !pageOpenRef.current);
 	};
 
 	useEffect(() => {
-		fluidContainer.current.classList.toggle("paused", !playState.current);
-	}, [songId]);
+		fluidContainer.current?.classList.toggle("paused", !playState.current || !pageOpen);
+	}, [songId, pageOpen]);
 
 	useEffect(() => {
 		appendRegisterCall(
@@ -154,10 +158,19 @@ function FluidBackground(props) {
 	}, []);
 
 	useEffect(() => {
-		canvas1.current.getContext('2d').filter = 'blur(5px)';
-		canvas2.current.getContext('2d').filter = 'blur(5px)';
-		canvas3.current.getContext('2d').filter = 'blur(5px)';
-		canvas4.current.getContext('2d').filter = 'blur(5px)';
+		const canvasRefs = [canvas1, canvas2, canvas3, canvas4];
+		for (const ref of canvasRefs) {
+			const ctx = ref.current?.getContext('2d');
+			if (ctx) ctx.filter = 'blur(5px)';
+		}
+		return () => {
+			for (const ref of canvasRefs) {
+				if (ref.current) {
+					ref.current.width = 0;
+					ref.current.height = 0;
+				}
+			}
+		};
 	}, []);
 
 	useEffect(() => {
@@ -165,25 +178,33 @@ function FluidBackground(props) {
 		const image = new Image();
 		image.crossOrigin = 'Anonymous';
 		image.onload = () => {
+			if (!canvas1.current || !canvas2.current || !canvas3.current || !canvas4.current) return;
 			const { width, height } = image;
+			if (!width || !height) return;
 			canvas1.current.getContext('2d').drawImage(image, 0, 0, width / 2, height / 2, 0, 0, 100, 100);
 			canvas2.current.getContext('2d').drawImage(image, width / 2, 0, width / 2, height / 2, 0, 0, 100, 100);
 			canvas3.current.getContext('2d').drawImage(image, 0, height / 2, width / 2, height / 2, 0, 0, 100, 100);
 			canvas4.current.getContext('2d').drawImage(image, width / 2, height / 2, width / 2, height / 2, 0, 0, 100, 100);
 		};
 		image.src = props.url;
-		feTurbulence.current.setAttribute('seed', parseInt(Math.random() * 1000));
-		staticFluidStyleRef.current.innerHTML = `
-			body.static-fluid .rnp-background-fluid-rect {
-				animation-play-state: paused !important;
-				animation-delay: -${parseInt(Math.random() * 150)}s !important;
-			}
-			body.static-fluid .rnp-background-fluid-rect canvas {
-				animation-play-state: paused !important;
-				animation-delay: -${parseInt(Math.random() * 60)}s !important;
-			}
-		`;
-		return () => { image.onload = null; };
+		feTurbulence.current?.setAttribute('seed', parseInt(Math.random() * 1000));
+		if (staticFluidStyleRef.current) {
+			staticFluidStyleRef.current.innerHTML = `
+				body.static-fluid .rnp-background-fluid-rect {
+					animation-play-state: paused !important;
+					animation-delay: -${parseInt(Math.random() * 150)}s !important;
+				}
+				body.static-fluid .rnp-background-fluid-rect canvas {
+					animation-play-state: paused !important;
+					animation-delay: -${parseInt(Math.random() * 60)}s !important;
+				}
+			`;
+		}
+		return () => {
+			image.onload = null;
+			image.onerror = null;
+			image.src = '';
+		};
 	}, [props.url, pageOpen]);
 
 	const onResize = () => {
@@ -195,6 +216,7 @@ function FluidBackground(props) {
 		for (let x = 0; x <= 1; x++) {
 			for (let y = 0; y <= 1; y++) {
 				const canvas = canvasList[y * 2 + x];
+				if (!canvas?.current) continue;
 				canvas.current.style.width = `${canvasSize}px`;
 				canvas.current.style.height = `${canvasSize}px`;
 				const signX = x === 0 ? -1 : 1, signY = y === 0 ? -1 : 1;

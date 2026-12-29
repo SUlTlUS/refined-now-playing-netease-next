@@ -270,6 +270,22 @@ test('#3 both progress consumers share one channel.registerCall slot without clo
 	assert.deepEqual(events, ['a', 'b', 'b']);
 });
 
+test('#11 isRnpLyricPageOpen returns false when document is hidden', () => {
+	const classes = new Set(['rnp-lyric-page-open']);
+	const document = {
+		hidden: false,
+		body: { classList: { contains: (name) => classes.has(name) } },
+	};
+	const React = { useEffect() {}, useState: (init) => [init, () => {}] };
+	const { isRnpLyricPageOpen } = load('rnp-page-state.js', { document, React });
+	assert.equal(isRnpLyricPageOpen(), true);
+	document.hidden = true;
+	assert.equal(isRnpLyricPageOpen(), false);
+	document.hidden = false;
+	classes.delete('rnp-lyric-page-open');
+	assert.equal(isRnpLyricPageOpen(), false);
+});
+
 test('#5 #10 switching tracks rejects late lyrics and allows the line version', async () => {
 	const window = new EventTarget();
 	const document = new EventTarget();

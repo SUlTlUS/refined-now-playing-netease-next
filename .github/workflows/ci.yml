@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Run local lyrics tests
+        run: npm run test:local-lyrics
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Validate dist and package plugin artifact
+        id: pkg
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          for (const file of ['dist/main.js', 'dist/manifest.json', 'dist/preview.webp']) {
+            if (!fs.existsSync(file)) throw new Error('Missing required build artifact: ' + file);
+          }
+          const manifest = JSON.parse(fs.readFileSync('dist/manifest.json', 'utf8'));
+          if (!manifest.name || !manifest.version) {
+            throw new Error('manifest.json must include name and version');
+          }
+          const assetName = `${manifest.name}-${manifest.version}.plugin`;
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `asset_name=${assetName}\n`);
+          EOF
+
+      - name: Create plugin package
+        env:
+          ASSET_NAME: ${{ steps.pkg.outputs.asset_name }}
+        run: |
+          cd dist
+          zip -r "../${ASSET_NAME}" main.js manifest.json preview.webp
+
+      - name: Upload plugin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.asset_name }}
+          path: ${{ steps.pkg.outputs.asset_name }}
+          retention-days: 7
