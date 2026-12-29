@@ -167,7 +167,7 @@ export const seekPlayingPosition = (seconds) => {
 };
 
 const parseClockSeconds = (text) => {
-	const match = normalizeString(text).match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+	const match = normalizeString(text).match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
 	if (!match) {
 		return null;
 	}
@@ -175,6 +175,104 @@ const parseClockSeconds = (text) => {
 		return (Number(match[1]) * 3600) + (Number(match[2]) * 60) + Number(match[3]);
 	}
 	return (Number(match[1]) * 60) + Number(match[2]);
+};
+
+export const getCurrentDurationFromDom = () => {
+	const footer = document.querySelector('footer');
+	if (!footer) {
+		return null;
+	}
+
+	const rangeInput = footer.querySelector('input[type="range"]');
+	if (rangeInput) {
+		const raw = rangeInput.getAttribute?.('max') ?? rangeInput.max ?? rangeInput.getAttribute?.('aria-valuemax');
+		const value = Number(raw);
+		if (raw !== '' && raw !== null && raw !== undefined && Number.isFinite(value) && value > 0) {
+			return value;
+		}
+	}
+
+	const nodes = Array.from(footer.querySelectorAll('*'));
+	for (const node of nodes) {
+		if (node.children?.length) {
+			continue;
+		}
+		const text = normalizeString(node.textContent);
+		const pairMatch = text.match(/^\d{1,3}:\d{2}(?::\d{2})?\s*\/\s*(\d{1,3}:\d{2}(?::\d{2})?)$/);
+		if (pairMatch) {
+			const parsed = parseClockSeconds(pairMatch[1]);
+			if (parsed !== null && parsed > 0) {
+				return parsed;
+			}
+		}
+	}
+
+	return null;
+};
+
+const toDurationSeconds = (rawValue, defaultUnit = 'ms', domDuration = 0) => {
+	const raw = Number(rawValue);
+	if (!Number.isFinite(raw) || raw <= 0) {
+		return 0;
+	}
+	if (domDuration > 0) {
+		const asSecondsDiff = Math.abs(raw - domDuration);
+		const asMsDiff = Math.abs((raw / 1000) - domDuration);
+		const tolerance = Math.max(5, domDuration * 0.15);
+		if (asMsDiff <= tolerance && asMsDiff < asSecondsDiff) {
+			return raw / 1000;
+		}
+		if (asSecondsDiff <= tolerance && asSecondsDiff <= asMsDiff) {
+			return raw;
+		}
+		if (raw > domDuration * 50) {
+			return raw / 1000;
+		}
+		return raw;
+	}
+	if (defaultUnit === 'ms') {
+		return raw >= 1000 ? raw / 1000 : raw;
+	}
+	return raw > 86400 ? raw / 1000 : raw;
+};
+
+export const resolveDurationSeconds = (playingSong, domDuration = 0) => {
+	const validDomDuration = Number.isFinite(Number(domDuration)) && Number(domDuration) > 0
+		? Number(domDuration)
+		: 0;
+	if (!playingSong || typeof playingSong !== 'object') {
+		return validDomDuration;
+	}
+
+	const msCandidates = [
+		playingSong?.curPlaying?.voice?.duration,
+		playingSong?.curPlaying?.program?.duration,
+		playingSong?.curPlaying?.mainSong?.duration,
+		playingSong?.curPlaying?.track?.duration,
+		playingSong?.curPlaying?.track?.dt,
+		playingSong?.curTrack?.duration,
+		playingSong?.curTrack?.dt,
+		playingSong?.originFromTrack?.duration,
+		playingSong?.originFromTrack?.dt,
+		playingSong?.dt,
+		playingSong?.resourceDuration,
+		playingSong?.data?.duration,
+		playingSong?.data?.dt,
+	];
+
+	for (const candidate of msCandidates) {
+		const resolved = toDurationSeconds(candidate, 'ms', validDomDuration);
+		if (resolved > 0) {
+			return resolved;
+		}
+	}
+
+	const secondsCandidate = toDurationSeconds(playingSong?.duration, 's', validDomDuration);
+	if (secondsCandidate > 0) {
+		return secondsCandidate;
+	}
+
+	return validDomDuration;
 };
 
 export const getCurrentProgressFromDom = (duration = 0) => {
@@ -211,7 +309,7 @@ export const getCurrentProgressFromDom = (duration = 0) => {
 			continue;
 		}
 		const text = normalizeString(node.textContent);
-		const pairMatch = text.match(/^(\d{1,2}:\d{2}(?::\d{2})?)\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?$/);
+		const pairMatch = text.match(/^(\d{1,3}:\d{2}(?::\d{2})?)\s*\/\s*\d{1,3}:\d{2}(?::\d{2})?$/);
 		if (pairMatch) {
 			return parseClockSeconds(pairMatch[1]);
 		}
@@ -519,6 +617,9 @@ export const getPlayingSongId = () => {
 		playingSong?.curTrack?.id,
 		playingSong?.id,
 		playingSong?.data?.id,
+		playingSong?.resourceId,
+		playingSong?.curPlaying?.voice?.id,
+		playingSong?.curPlaying?.program?.id,
 	];
 
 	for (const candidate of candidates) {

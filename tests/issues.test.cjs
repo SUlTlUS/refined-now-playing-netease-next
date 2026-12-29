@@ -838,3 +838,58 @@ test('sampleAlbumPalette and createCoverTransition match ColorGlass AlbumPalette
 	const sEnd = tr.update(dual, 1800, true);
 	assert.deepEqual(sEnd[0], dual.stop(0));
 });
+
+test('voice/podcast long durations, DOM clocks, and fallback IDs resolve accurately', () => {
+	let clockText = '34:12 / 105:20';
+	let rangeMax = null;
+	const footer = {
+		querySelector: (sel) => {
+			if (sel === 'input[type="range"]' && rangeMax !== null) {
+				return { getAttribute: (name) => (name === 'max' ? String(rangeMax) : null) };
+			}
+			return null;
+		},
+		querySelectorAll: () => (clockText ? [{ children: [], textContent: clockText }] : []),
+	};
+	let playingState = {};
+	const store = { getState: () => ({ playing: playingState }), subscribe() {} };
+	const root = { current: { memoizedProps: { store } } };
+	const document = {
+		getElementById: () => ({ _reactRootContainer: { _internalRoot: root } }),
+		querySelector: (sel) => (sel === 'footer' ? footer : null),
+	};
+	const api = load('ncm-compat.js', { document });
+
+	// 105:20 clock parses both elapsed and total duration without truncating 3-digit minutes.
+	assert.equal(api.getCurrentProgressFromDom(0), 34 * 60 + 12);
+	assert.equal(api.getCurrentDurationFromDom(), 105 * 60 + 20);
+
+	// hh:mm:ss clock format
+	clockText = '1:15:30 / 2:00:05';
+	assert.equal(api.getCurrentProgressFromDom(0), 3600 + 15 * 60 + 30);
+	assert.equal(api.getCurrentDurationFromDom(), 2 * 3600 + 5);
+
+	// input[type="range"] max takes priority over clock text
+	rangeMax = 2400;
+	assert.equal(api.getCurrentDurationFromDom(), 2400);
+
+	// Duration in seconds > 1000s (16:40) is NOT erroneously divided by 1000
+	assert.equal(api.resolveDurationSeconds({ duration: 1800 }, 0), 1800);
+	// Voice / program / mainSong durations in milliseconds convert cleanly to seconds
+	assert.equal(api.resolveDurationSeconds({ curPlaying: { voice: { duration: 2100000 } } }, 0), 2100);
+	assert.equal(api.resolveDurationSeconds({ curPlaying: { program: { duration: 3600000 } } }, 0), 3600);
+	assert.equal(api.resolveDurationSeconds({ curPlaying: { mainSong: { duration: 1234000 } } }, 0), 1234);
+	// Disambiguates ms vs seconds against DOM total duration
+	assert.equal(api.resolveDurationSeconds({ duration: 2100000 }, 2100), 2100);
+	assert.equal(api.resolveDurationSeconds({ duration: 2100 }, 2100), 2100);
+	// Falls back to DOM duration when store has none
+	assert.equal(api.resolveDurationSeconds({}, 1920), 1920);
+
+	// Voice / program ID fallbacks
+	playingState = { resourceId: 'voice-res-1' };
+	assert.equal(api.getPlayingSongId(), 'voice-res-1');
+	playingState = { curPlaying: { voice: { id: 'voice-99' } } };
+	assert.equal(api.getPlayingSongId(), 'voice-99');
+	playingState = { curPlaying: { program: { id: 'prog-77' } } };
+	assert.equal(api.getPlayingSongId(), 'prog-77');
+});

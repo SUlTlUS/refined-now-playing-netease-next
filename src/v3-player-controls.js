@@ -1,6 +1,7 @@
 import {
 	appendRegisterCall,
 	getCurrentAudioQuality,
+	getCurrentDurationFromDom,
 	getCurrentProgressFromDom,
 	getCurrentVolumeFromPlayer,
 	getInitialVolume,
@@ -20,6 +21,7 @@ import {
 	isPlayerPlaying,
 	jumpToAdjacentTrack,
 	removeRegisterCall,
+	resolveDurationSeconds,
 	seekPlayingPosition,
 	subscribeSeek,
 } from './ncm-compat.js';
@@ -78,27 +80,7 @@ const formatTime = (value) => {
 };
 
 const getDurationFromPlayingSong = () => {
-	const playingSong = getPlayingSong();
-	const durationCandidates = [
-		playingSong?.duration,
-		playingSong?.dt,
-		playingSong?.resourceDuration,
-		playingSong?.curTrack?.duration,
-		playingSong?.curTrack?.dt,
-		playingSong?.data?.duration,
-		playingSong?.data?.dt,
-	];
-
-	for (const candidate of durationCandidates) {
-		const numericValue = normalizeNumber(candidate);
-		if (numericValue <= 0) {
-			continue;
-		}
-
-		return numericValue > 1000 ? numericValue / 1000 : numericValue;
-	}
-
-	return 0;
+	return resolveDurationSeconds(getPlayingSong(), getCurrentDurationFromDom() || 0);
 };
 
 const getCurrentProgressFromPlayer = (duration = 0) => {
@@ -127,7 +109,11 @@ const getCurrentProgressFromPlayer = (duration = 0) => {
 	for (const candidate of progressCandidates) {
 		const numericValue = normalizeNumber(candidate);
 		if (numericValue > 0) {
-			return numericValue > 1000 ? numericValue / 1000 : numericValue;
+			const looksLikeMs = (
+				(resolvedDuration > 0 && numericValue > resolvedDuration * 1.5 && (numericValue / 1000) <= resolvedDuration * 1.1)
+				|| (resolvedDuration <= 0 && numericValue > 86400)
+			);
+			return looksLikeMs ? numericValue / 1000 : numericValue;
 		}
 	}
 
@@ -313,7 +299,21 @@ export function V3PlayerControls(props) {
 		if (isDraggingRef.current) {
 			return;
 		}
-		const nextProgress = getCurrentProgressFromDom(durationRef.current);
+		const domDuration = getCurrentDurationFromDom();
+		let nextDuration = durationRef.current;
+		if (nextDuration <= 0) {
+			const fallbackDuration = getDurationFromPlayingSong();
+			if (fallbackDuration > 0) {
+				nextDuration = fallbackDuration;
+				durationRef.current = fallbackDuration;
+				setDuration(fallbackDuration);
+			}
+		} else if (domDuration !== null && domDuration > 0 && Math.abs(domDuration - nextDuration) >= 2) {
+			nextDuration = domDuration;
+			durationRef.current = domDuration;
+			setDuration(domDuration);
+		}
+		const nextProgress = getCurrentProgressFromDom(nextDuration);
 		if (nextProgress === null || !Number.isFinite(nextProgress)) {
 			return;
 		}
@@ -484,7 +484,7 @@ export function V3PlayerControls(props) {
 				lastKnownProgressRef.current = { songId: normalizedSongId, progress: normalizedProgress };
 			}
 			let resolvedDuration = durationRef.current;
-			if (resolvedDuration <= 0 || songChanged) {
+			if (resolvedDuration <= 0 || songChanged || normalizedProgress > resolvedDuration + 1) {
 				const candidateDuration = getDurationFromPlayingSong();
 				if (candidateDuration > 0) {
 					resolvedDuration = candidateDuration;
@@ -519,8 +519,11 @@ export function V3PlayerControls(props) {
 
 		const onSongLoad = (nextSongId, info) => {
 			const normalizedSongId = String(nextSongId || getPlayingSongId() || '').trim();
-			const resolvedDuration = normalizeNumber(info?.duration) > 0 ? Number(info.duration) : getDurationFromPlayingSong();
+			const rawInfoDuration = normalizeNumber(info?.duration);
+			const normalizedInfoDuration = rawInfoDuration > 86400 ? rawInfoDuration / 1000 : rawInfoDuration;
+			const resolvedDuration = normalizedInfoDuration > 0 ? normalizedInfoDuration : getDurationFromPlayingSong();
 			setSongId(normalizedSongId);
+			durationRef.current = resolvedDuration;
 			setDuration(resolvedDuration);
 			progressRef.current = 0;
 			lastRenderedProgressRef.current = 0;
