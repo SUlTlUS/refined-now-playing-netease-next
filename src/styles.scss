@@ -1673,8 +1673,6 @@ body.hide-player-controls #rnp-view .rnp-cover-favorite-host:not(.rnp-flip-exit-
 }
 
 body.rnp-lyric-page-open {
-	background-color: var(--rnp-accent-color-bg, #333) !important;
-
 	#root header,
 	#page_pc_main_nav {
 		pointer-events: none;
