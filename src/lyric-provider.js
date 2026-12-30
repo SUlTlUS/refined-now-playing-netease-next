@@ -246,6 +246,8 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 
 		if (rawLyrics?.source) {
 			lyrics.contributors.lyricSource = rawLyrics.source;
+		} else if (processedLyrics.length > 0 && resolvedSongId !== '0') {
+			lyrics.contributors.lyricSource = { name: '网易云音乐' };
 		}
 
 		lyrics.hash = `${resolvedSongId}-${cyrb53(processedLyrics.map((line) => line.originalLyric).join('\\'))}`;
@@ -274,7 +276,14 @@ window.rnpDispatchHook = (action) => {
 
 	const rawLyrics = findRawLyricsPayload(action);
 	if (rawLyrics) {
-		emitProcessedLyrics(rawLyrics, rawLyrics.songId ?? action.payload?.songId ?? action.songId);
+		const targetId = resolveSongId(rawLyrics.songId ?? action.payload?.songId ?? action.songId);
+		const alreadyResolvedRichSource = lastFetchedSongId === targetId
+			&& Boolean(lastRawLyrics?.rnpAmllParsed || lastRawLyrics?.source?.externalAligner);
+		const incomingIsRichSource = Boolean(rawLyrics?.rnpAmllParsed || rawLyrics?.source?.externalAligner);
+		if (alreadyResolvedRichSource && !incomingIsRichSource) {
+			return action;
+		}
+		emitProcessedLyrics(rawLyrics, targetId);
 	}
 
 	return action;

@@ -1606,3 +1606,85 @@ test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly 
 	assert.equal(compLines[1].isDuet, true);
 	assert.equal(compLines[0].translatedLyric, '简体');
 });
+
+test('late Redux dispatch does not overwrite resolved AMLL source and official lyrics default lyricSource', async () => {
+	const window = new EventTarget();
+	const document = new EventTarget();
+	const timers = new Set();
+	const schedule = (fn) => { timers.add(fn); return fn; };
+	window.setTimeout = schedule;
+	const flush = async () => {
+		for (let i = 0; i < 8 && timers.size; i += 1) {
+			const batch = Array.from(timers);
+			timers.clear();
+			for (const fn of batch) await fn();
+		}
+	};
+
+	const listeners = new Map();
+	let songId = '88888';
+	let fetchResult = {
+		lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+		source: undefined,
+	};
+	const amllApi = load('amll-ttml.js');
+	const api = {
+		getPlayingSongId: () => songId,
+		getNCMStore: () => null,
+		appendRegisterCall(name, _target, handler) { listeners.set(name, handler); },
+		fetchLyricsBySongId: async () => fetchResult,
+	};
+	const modules = {
+		'./amll-ttml.js': {
+			applyDuetMetadata: amllApi.applyDuetMetadata,
+			selectTtmlTranslationLyric: amllApi.selectTtmlTranslationLyric,
+			fetchAmllTtmlLyrics: async () => ({
+				lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+				yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+				duetTimes: [3000],
+				duetEntries: [{ time: 3000, text: 'Duet' }],
+				source: { name: 'AMLL TTML DB' },
+			}),
+		},
+		'./lyric-source-order.js': load('lyric-source-order.js'),
+		'./liblyric/index.ts': { parseLyric },
+		'./local-lyrics.js': {},
+		'./ncm-compat.js': api,
+		'./utils.js': { getSetting: (_k, d) => d, cyrb53: (t) => t },
+	};
+	load('lyric-provider.js', {
+		window,
+		document,
+		require: (name) => modules[name],
+		setTimeout: schedule,
+		clearTimeout: (fn) => timers.delete(fn),
+		setInterval: () => 1,
+		clearInterval: () => {},
+		CustomEvent: class extends Event { constructor(name, init) { super(name); this.detail = init.detail; } },
+	});
+
+	listeners.get('Load')();
+	await flush();
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'AMLL TTML DB');
+
+	// Late bare NetEase Redux lyric action must not clobber AMLL source or duet metadata
+	window.rnpDispatchHook({
+		type: 'lyric/update',
+		songId: '88888',
+		payload: { lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' } },
+	});
+	await flush();
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'AMLL TTML DB');
+	const amllLines = window.currentLyrics.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(amllLines[1].isDuet, true);
+
+	// Direct bare official lyrics without source still populate default '网易云音乐'
+	songId = '99999';
+	window.rnpDispatchHook({
+		type: 'lyric/update',
+		songId: '99999',
+		payload: { lrc: { lyric: '[00:01.00]Official' } },
+	});
+	await flush();
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, '网易云音乐');
+});
