@@ -1501,3 +1501,108 @@ test('RNPNN honors user-configured priority order from LyricAligner bridge', asy
 	assert.equal(rAligner.current.contributors.lyricSource.name, 'LyricAligner(模型)');
 	assert.equal(rAligner.current.lyrics[0].dynamicLyric[0].duration, 150);
 });
+
+test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly when amllMetaComplete', async () => {
+	const runCase = async (preInjected) => {
+		const window = new EventTarget();
+		const document = new EventTarget();
+		const timers = new Set();
+		const schedule = (fn) => { timers.add(fn); return fn; };
+		window.setTimeout = schedule;
+		const flush = async () => {
+			for (let i = 0; i < 8 && timers.size; i += 1) {
+				const batch = Array.from(timers);
+				timers.clear();
+				for (const fn of batch) await fn();
+			}
+		};
+
+		const listeners = new Map();
+		let alignCalls = 0;
+		let amllCalls = 0;
+		const notified = [];
+		window.rnpLyricAlignerBridge = {
+			version: '0.3.0',
+			async alignLyrics() { alignCalls += 1; },
+			notifyExternalWordLyrics(songId, sourceName) { notified.push({ songId, sourceName }); },
+		};
+
+		const amllApi = load('amll-ttml.js');
+		const api = {
+			getPlayingSongId: () => '3348915450',
+			getNCMStore: () => null,
+			appendRegisterCall(name, _target, handler) { listeners.set(name, handler); },
+			fetchLyricsBySongId: async () => preInjected,
+		};
+		const modules = {
+			'./amll-ttml.js': {
+				applyDuetMetadata: amllApi.applyDuetMetadata,
+				selectTtmlTranslationLyric: amllApi.selectTtmlTranslationLyric,
+				fetchAmllTtmlLyrics: async () => {
+					amllCalls += 1;
+					return {
+						lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+						yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+						tlyric: { lyric: '[00:01.00]简体' },
+						tlyricByLang: { 'zh-Hans': '[00:01.00]简体', ja: '[00:01.00]日本語' },
+						duetTimes: [3000],
+						duetEntries: [{ time: 3000, text: 'Duet' }],
+						source: { name: 'AMLL TTML DB' },
+					};
+				},
+			},
+			'./lyric-source-order.js': load('lyric-source-order.js'),
+			'./liblyric/index.ts': { parseLyric },
+			'./local-lyrics.js': {},
+			'./ncm-compat.js': api,
+			'./utils.js': { getSetting: (_k, d) => d, cyrb53: (t) => t },
+		};
+		load('lyric-provider.js', {
+			window,
+			document,
+			require: (name) => modules[name],
+			setTimeout: schedule,
+			clearTimeout: (fn) => timers.delete(fn),
+			setInterval: () => 1,
+			clearInterval: () => {},
+			CustomEvent: class extends Event { constructor(name, init) { super(name); this.detail = init.detail; } },
+		});
+
+		listeners.get('Load')();
+		await flush();
+		return { amllCalls, alignCalls, notified, current: window.currentLyrics };
+	};
+
+	// Incomplete pre-injected AMLL (no amllMetaComplete) is NOT trusted; RNPNN fetches its own TTML
+	const incomplete = await runCase({
+		lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+		yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+		tlyric: { lyric: '[00:01.00]繁體 / 日本語' },
+		source: { name: 'AMLL TTML DB' },
+	});
+	assert.equal(incomplete.amllCalls, 1);
+	assert.equal(incomplete.alignCalls, 0);
+	assert.ok(incomplete.notified.length >= 1);
+	const incLines = incomplete.current.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(incLines[0].isDuet, undefined);
+	assert.equal(incLines[1].isDuet, true);
+	assert.equal(incLines[0].translatedLyric, '简体');
+
+	// Complete pre-injected AMLL (amllMetaComplete: true) is reused directly with zero extra fetches
+	const complete = await runCase({
+		lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+		yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+		tlyric: { lyric: '[00:01.00]简体' },
+		tlyricByLang: { 'zh-Hans': '[00:01.00]简体', ja: '[00:01.00]日本語' },
+		duetTimes: [3000],
+		duetEntries: [{ time: 3000, text: 'Duet' }],
+		amllMetaComplete: true,
+		source: { name: 'AMLL TTML DB' },
+	});
+	assert.equal(complete.amllCalls, 0);
+	assert.equal(complete.alignCalls, 0);
+	const compLines = complete.current.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(compLines[0].isDuet, undefined);
+	assert.equal(compLines[1].isDuet, true);
+	assert.equal(compLines[0].translatedLyric, '简体');
+});
