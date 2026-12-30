@@ -16,9 +16,18 @@
 	display: none;
 }
 
-body.lyric-rotate .rnp-lyrics:not(.rnp-lyrics-overview-container) {
+body.lyric-rotate .rnp-lyrics:not(.rnp-lyrics-overview-container),
+body.rnp-lyric-duet.lyric-rotate .rnp-lyrics:not(.rnp-lyrics-overview-container) {
 	overflow: visible;
 	-webkit-mask-image: none;
+	.rnp-lyrics-line.is-duet {
+		right: auto;
+		text-align: left;
+		transform-origin: left center;
+		.rnp-lyrics-line-karaoke {
+			justify-content: flex-start;
+		}
+	}
 }
 
 .rnp-lyrics-switch {
@@ -260,6 +269,13 @@ body.rnp-karaoke-animation-float .rnp-lyrics-line {
 		}
 	}
 }
+body.rnp-lyric-duet .rnp-lyrics-line.is-duet {
+	left: auto;
+	right: 30px;
+	text-align: right;
+	transform-origin: right center;
+}
+
 body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 	.rnp-lyrics-line-karaoke {
 		opacity: 1 !important;
@@ -330,6 +346,10 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 	}
 }
 
+
+body.rnp-lyric-duet.rnp-karaoke-animation-slide .rnp-lyrics-line.is-duet .rnp-lyrics-line-karaoke {
+	justify-content: flex-end;
+}
 
 .rnp-lyrics:not(.pure-music) .rnp-lyrics-line {
 	&::before {
@@ -545,6 +565,7 @@ body.rnp-lyric-contributors-hide .rnp-lyrics {
 	background-color: rgba(var(--rnp-accent-color-contrast-rgb), 0);
 }
 .rnp-lyrics-overview {
+	width: 100%;
 	padding-top: 25px;
 	padding-bottom: 25px;
 	margin-top: auto;
@@ -590,4 +611,8 @@ body.rnp-lyric-contributors-hide .rnp-lyrics {
 			}
 		}
 	}
+}
+
+body.rnp-lyric-duet .rnp-lyrics-overview .rnp-lyrics-overview-line.is-duet {
+	text-align: right;
 }

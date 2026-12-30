@@ -315,6 +315,7 @@ export const createSettingsMenuController = ({
 			const rotateCurvature = getOptionDom('#rotate-curvature');
 			const karaokeAnimation = getOptionDom('#karaoke-animation');
 			const enableAmllTtmlDb = getOptionDom('#enable-amll-ttml-db');
+			const lyricDuetAlign = getOptionDom('#lyric-duet-align');
 			const currentLyricAlignmentPercentage = getOptionDom('#current-lyric-alignment-percentage');
 			const lyricStagger = getOptionDom('#lyric-stagger');
 			const lyricAnimationTiming = getOptionDom('#lyric-animation-timing');
@@ -353,6 +354,7 @@ export const createSettingsMenuController = ({
 			bindCheckboxToClass(lyricRotate, 'lyric-rotate', false, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-lyric-rotate', { detail: x }));
 			});
+			bindCheckboxToClass(lyricDuetAlign, 'rnp-lyric-duet', true, () => {}, { animateLayout: true });
 			bindSliderToFunction(rotateCurvature, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-rotate-curvature', { detail: x }));
 			}, 25, 'change');

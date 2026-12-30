@@ -425,6 +425,7 @@ test('#5 #10 switching tracks rejects late lyrics and allows the line version', 
 		fetchLyricsBySongId: async () => null,
 	};
 	const modules = {
+		'./amll-ttml.js': { applyDuetMetadata: (lines) => lines },
 		'./liblyric/index.ts': { parseLyric },
 		'./local-lyrics.js': {},
 		'./ncm-compat.js': api,
@@ -892,4 +893,65 @@ test('voice/podcast long durations, DOM clocks, and fallback IDs resolve accurat
 	assert.equal(api.getPlayingSongId(), 'voice-99');
 	playingState = { curPlaying: { program: { id: 'prog-77' } } };
 	assert.equal(api.getPlayingSongId(), 'prog-77');
+});
+
+test('AMLL TTML parseTtmlToYrcPayload extracts duetTimes for secondary ttm:agent', () => {
+	const api = load('amll-ttml.js');
+	const ttml = `<tt><head><metadata>
+		<ttm:agent type="person" xml:id="v1"/>
+		<ttm:agent type="person" xml:id="v2"/>
+		<ttm:agent type="group" xml:id="v1000"/>
+	</metadata></head><body><div>
+		<p begin="00:01.000" end="00:02.000" ttm:agent="v1"><span begin="00:01.000" end="00:02.000">Lead</span></p>
+		<p begin="00:03.000" end="00:04.000" ttm:agent="v2"><span begin="00:03.000" end="00:04.000">Duet</span></p>
+		<p begin="00:05.000" end="00:06.000" ttm:agent="v1000"><span begin="00:05.000" end="00:06.000">Both</span></p>
+	</div></body></tt>`;
+	const payload = api.parseTtmlToYrcPayload(ttml);
+	assert.deepEqual(payload.duetTimes, [3000]);
+});
+
+test('applyDuetMetadata applies duetTimes and detects LRC speaker prefixes cleanly', () => {
+	const api = load('amll-ttml.js');
+
+	// Priority 1: AMLL duetTimes within +-20ms
+	const ttmlLines = [
+		{ time: 1000, originalLyric: 'Lead' },
+		{ time: 3015, originalLyric: 'Duet' },
+		{ time: 5000, originalLyric: 'Both' },
+	];
+	api.applyDuetMetadata(ttmlLines, { duetTimes: [3000] });
+	assert.equal(ttmlLines[0].isDuet, undefined);
+	assert.equal(ttmlLines[1].isDuet, true);
+	assert.equal(ttmlLines[2].isDuet, undefined);
+
+	// Priority 2: LRC speaker prefixes with carry-forward, chorus reset, and credit exclusion
+	const lrcLines = [
+		{ time: 0, originalLyric: '作词：张三' },
+		{ time: 1000, originalLyric: '作曲：李四' },
+		{ time: 2000, originalLyric: '男：第一句' },
+		{ time: 3000, originalLyric: '延续男声' },
+		{ time: 4000, originalLyric: '女：第二句' },
+		{ time: 5000, originalLyric: '延续女声' },
+		{ time: 6000, originalLyric: '合：一起唱' },
+		{ time: 7000, originalLyric: '延续合唱' },
+		{ time: 8000, originalLyric: '（女）再次女声' },
+	];
+	api.applyDuetMetadata(lrcLines, {});
+	assert.equal(lrcLines[0].isDuet, undefined);
+	assert.equal(lrcLines[1].isDuet, undefined);
+	assert.equal(lrcLines[2].isDuet, undefined);
+	assert.equal(lrcLines[3].isDuet, undefined);
+	assert.equal(lrcLines[4].isDuet, true);
+	assert.equal(lrcLines[5].isDuet, true);
+	assert.equal(lrcLines[6].isDuet, undefined);
+	assert.equal(lrcLines[7].isDuet, undefined);
+	assert.equal(lrcLines[8].isDuet, true);
+
+	// Single speaker should not trigger duet mode
+	const soloLines = [
+		{ time: 1000, originalLyric: '作词：张三' },
+		{ time: 2000, originalLyric: '男：独唱' },
+	];
+	api.applyDuetMetadata(soloLines, {});
+	assert.equal(soloLines.some((l) => l.isDuet), false);
 });

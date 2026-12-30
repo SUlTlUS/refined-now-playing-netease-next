@@ -147,7 +147,7 @@ function lyricProvider({ ready = true, fetcher = async id => ({ lrc: { lyric: id
     window, console: { group() {}, groupEnd() {}, log() {}, debug() {} }, AbortController,
     document: { dispatchEvent: event => events.push(event) },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
-    parseLyric: original => [{ originalLyric: original }], cyrb53: value => value,
+    parseLyric: original => [{ originalLyric: original }], applyDuetMetadata: lines => lines, cyrb53: value => value,
     getSetting: () => false,
     getNCMStore: () => ready ? store : null, getPlayingSongId: () => state.playing.resourceTrackId,
     appendRegisterCall: () => {}, fetchLyricsBySongId: fetcher,

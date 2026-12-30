@@ -163,10 +163,124 @@ const parseParagraphSpans = (innerXml) => {
 	return { words, translations, romans };
 };
 
+const parseHeadAgents = (xml) => {
+	const groupAgents = new Set(['v1000']);
+	const headMatch = xml.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i);
+	if (!headMatch) {
+		return groupAgents;
+	}
+	const agentRegex = /<ttm:agent\b([^>]*)\/?\s*>/gi;
+	let match;
+	while ((match = agentRegex.exec(headMatch[1])) !== null) {
+		const attrs = match[1] || '';
+		const id = getAttr(attrs, 'xml:id') || getAttr(attrs, 'id');
+		const type = getAttr(attrs, 'type').toLowerCase();
+		if (id && (type === 'group' || type === 'other')) {
+			groupAgents.add(id);
+		}
+	}
+	return groupAgents;
+};
+
+const CREDIT_LABEL_PATTERN = /^(作词|作曲|编曲|词|曲|制作人?|混音|录音|监制|母带|出品|发行|统筹|策划|文案|和声|吉他|贝斯|鼓|钢琴|键盘|弦乐|演唱|原唱|翻唱|人声|声乐|OP|SP|Lyrics|Music|Arranged|Vocal|Mix|Master)$/i;
+const CHORUS_LABEL_PATTERN = /^(合|合唱|众|齐|All|Together|Chorus)$/i;
+const COLON_SPEAKER_PATTERN = /^([^：:\s()（）【】\[\]]{1,12})\s*[：:]\s*\S/;
+const BRACKET_SPEAKER_PATTERN = /^[(\uff08\u3010\[]\s*(男|女|合|合唱)\s*[)\uff09\u3011\]]\s*\S/;
+
+const extractSpeakerLabel = (text) => {
+	const trimmed = String(text ?? '').trim();
+	if (!trimmed) {
+		return '';
+	}
+	const bracketMatch = trimmed.match(BRACKET_SPEAKER_PATTERN);
+	if (bracketMatch) {
+		return bracketMatch[1].trim();
+	}
+	const colonMatch = trimmed.match(COLON_SPEAKER_PATTERN);
+	if (colonMatch) {
+		const label = colonMatch[1].trim();
+		if (!CREDIT_LABEL_PATTERN.test(label)) {
+			return label;
+		}
+	}
+	return '';
+};
+
+export const applyDuetMetadata = (lines, rawLyrics = null) => {
+	if (!Array.isArray(lines) || lines.length === 0) {
+		return lines;
+	}
+
+	const duetTimes = Array.isArray(rawLyrics?.duetTimes) ? rawLyrics.duetTimes : null;
+	if (duetTimes && duetTimes.length > 0) {
+		for (const line of lines) {
+			if (!line || line.isInterlude || line.originalLyric === '') {
+				continue;
+			}
+			const t = Number(line.time);
+			if (!Number.isFinite(t)) {
+				continue;
+			}
+			if (duetTimes.some((dt) => Math.abs(dt - t) <= 20)) {
+				line.isDuet = true;
+			}
+		}
+		return lines;
+	}
+
+	const soloCounts = new Map();
+	const lineSpeakers = lines.map((line) => {
+		if (!line || line.isInterlude || line.originalLyric === '') {
+			return '';
+		}
+		const label = extractSpeakerLabel(line.originalLyric);
+		if (label && !CHORUS_LABEL_PATTERN.test(label)) {
+			soloCounts.set(label, (soloCounts.get(label) || 0) + 1);
+		}
+		return label;
+	});
+
+	if (soloCounts.size < 2) {
+		return lines;
+	}
+	const hasMaleFemale = soloCounts.has('男') && soloCounts.has('女');
+	const frequentSpeakers = Array.from(soloCounts.values()).filter((c) => c >= 2).length;
+	if (!hasMaleFemale && frequentSpeakers < 2) {
+		return lines;
+	}
+
+	let primarySpeaker = '';
+	let activeIsDuet = false;
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i];
+		if (!line || line.isInterlude || line.originalLyric === '') {
+			activeIsDuet = false;
+			continue;
+		}
+		const speaker = lineSpeakers[i];
+		if (speaker) {
+			if (CHORUS_LABEL_PATTERN.test(speaker)) {
+				activeIsDuet = false;
+			} else {
+				if (!primarySpeaker) {
+					primarySpeaker = speaker;
+				}
+				activeIsDuet = speaker !== primarySpeaker;
+			}
+		}
+		if (activeIsDuet) {
+			line.isDuet = true;
+		}
+	}
+
+	return lines;
+};
+
 export const parseTtmlToYrcPayload = (ttmlXml) => {
 	const xml = String(ttmlXml ?? '');
 	if (!xml) return null;
 
+	const groupAgents = parseHeadAgents(xml);
 	const bodyMatch = xml.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
 	const bodyContent = bodyMatch ? bodyMatch[1] : xml;
 
@@ -174,6 +288,8 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 	const lrcLines = [];
 	const tlyricLines = [];
 	const romalrcLines = [];
+	const duetTimes = [];
+	let primaryAgent = '';
 
 	const pRegex = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
 	let pMatch;
@@ -191,6 +307,15 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 		const lastWord = words[words.length - 1];
 		const lineEnd = pEnd ?? (lastWord.time + lastWord.duration);
 		const lineDuration = Math.max(0, lineEnd - lineBegin);
+
+		const agent = getAttr(attrs, 'ttm:agent');
+		if (agent && !groupAgents.has(agent)) {
+			if (!primaryAgent) {
+				primaryAgent = agent;
+			} else if (agent !== primaryAgent) {
+				duetTimes.push(lineBegin);
+			}
+		}
 
 		const yrcWords = words
 			.map((w) => `(${w.time},${w.duration},0)${w.word.replace(/\(/g, '（')}`)
@@ -216,6 +341,7 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 		lrc: { lyric: lrcLines.join('\n') },
 		...(tlyricLines.length ? { tlyric: { lyric: tlyricLines.join('\n') } } : {}),
 		...(romalrcLines.length ? { romalrc: { lyric: romalrcLines.join('\n') } } : {}),
+		...(duetTimes.length ? { duetTimes } : {}),
 		source: { name: 'AMLL TTML DB' },
 	};
 };

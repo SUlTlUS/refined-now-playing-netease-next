@@ -260,9 +260,14 @@ body.fluid-power-save {
 	.rnp-bg .rnp-background-fluid {
 		.rnp-background-fluid-rect {
 			filter: saturate(1.4) brightness(0.82);
+			canvas {
+				border-radius: 50%;
+				-webkit-mask-image: radial-gradient(circle, #000 32%, rgba(0, 0, 0, 0.55) 62%, transparent 96%);
+				mask-image: radial-gradient(circle, #000 32%, rgba(0, 0, 0, 0.55) 62%, transparent 96%);
+			}
 		}
 		&::after {
-			backdrop-filter: blur(28px) !important;
+			backdrop-filter: blur(36px) !important;
 		}
 	}
 }

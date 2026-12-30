@@ -7,6 +7,8 @@ export const RNP_LAYOUT_TRANSITION_SELECTORS = [
 	'.rnp-cover-favorite-host',
 	'.rnp-v3-controls-host',
 	'.g-single-track .g-singlec-ct .lyric',
+	'.rnp-lyrics-line:not(.rnp-lyrics-line-placeholder)',
+	'.rnp-contributors',
 	'.rnp-mini-song-info',
 	'.rnp-window-tools',
 	'.rnp-window-tool-settings',
@@ -106,8 +108,12 @@ const collectTrackedElements = (view) => {
 	const seen = new Set();
 	const list = [];
 	for (const selector of RNP_LAYOUT_TRANSITION_SELECTORS) {
+		const isLyricLineSelector = selector.includes('.rnp-lyrics-line');
 		const nodes = view.querySelectorAll(selector);
 		for (const el of nodes) {
+			if (isLyricLineSelector && (el.style?.display === 'none' || el.style?.visibility === 'hidden')) {
+				continue;
+			}
 			if (!seen.has(el)) {
 				seen.add(el);
 				list.push(el);
@@ -235,11 +241,16 @@ const playDeltas = (view, deltas, options = {}) => {
 			continue;
 		}
 		let anim;
+		const baseTransform = el.style?.transform?.trim() || '';
 		if (kind === 'move') {
+			const fromTransform = baseTransform
+				? `translate3d(${dx}px, ${dy}px, 0) ${baseTransform}`
+				: `translate3d(${dx}px, ${dy}px, 0)`;
+			const toTransform = baseTransform || 'translate3d(0, 0, 0)';
 			anim = el.animate(
 				[
-					{ transform: `translate3d(${dx}px, ${dy}px, 0)` },
-					{ transform: 'translate3d(0, 0, 0)' },
+					{ transform: fromTransform },
+					{ transform: toTransform },
 				],
 				{
 					duration: moveDuration,
@@ -247,10 +258,14 @@ const playDeltas = (view, deltas, options = {}) => {
 				},
 			);
 		} else if (kind === 'enter') {
+			const fromTransform = baseTransform
+				? `translate3d(0, 10px, 0) ${baseTransform}`
+				: 'translate3d(0, 10px, 0)';
+			const toTransform = baseTransform || 'translate3d(0, 0, 0)';
 			anim = el.animate(
 				[
-					{ opacity: 0, transform: 'translate3d(0, 10px, 0)' },
-					{ opacity: 1, transform: 'translate3d(0, 0, 0)' },
+					{ opacity: 0, transform: fromTransform },
+					{ opacity: 1, transform: toTransform },
 				],
 				{
 					duration: enterDuration,

@@ -4,7 +4,7 @@
 import { parseLyric } from './liblyric/index.ts';
 import { cyrb53, getSetting } from './utils.js';
 import { appendRegisterCall, fetchLyricsBySongId, getNCMStore, getPlayingSongId } from './ncm-compat.js';
-import { fetchAmllTtmlLyrics } from './amll-ttml.js';
+import { applyDuetMetadata, fetchAmllTtmlLyrics } from './amll-ttml.js';
 import './local-lyrics.js';
 
 const preProcessLyrics = (lyrics) => {
@@ -25,14 +25,14 @@ const preProcessLyrics = (lyrics) => {
 	);
 
 	if (approxLines - parsed.length > approxLines * 0.7) {
-		return parseLyric(
+		return applyDuetMetadata(parseLyric(
 			original,
 			translation,
 			roma
-		);
+		), lyrics);
 	}
 
-	return parsed;
+	return applyDuetMetadata(parsed, lyrics);
 };
 
 const processLyrics = (lyrics) => {

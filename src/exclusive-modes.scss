@@ -51,6 +51,13 @@ body.lyric-only.center-lyric {
 		}
 		.rnp-lyrics-line {
 			transform-origin: center !important;
+			&.is-duet {
+				right: auto !important;
+				text-align: center !important;
+				.rnp-lyrics-line-karaoke {
+					justify-content: center !important;
+				}
+			}
 		}
 	}
 }

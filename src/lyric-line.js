@@ -72,7 +72,7 @@ export const LinePlaceholder = React.memo(function LinePlaceholder(props) {
 	const offset = props.id - props.currentLine;
 	return (
 		<div
-			className={`rnp-lyrics-line rnp-lyrics-line-placeholder ${props.line?.isInterlude ? 'rnp-interlude' : ''}`}
+			className={`rnp-lyrics-line rnp-lyrics-line-placeholder ${props.line?.isInterlude ? 'rnp-interlude' : ''} ${props.line?.isDuet ? 'is-duet' : ''}`}
 			offset={offset}
 			style={{
 				display: props.outOfRangeScrolling ? 'none' : 'block',
@@ -100,7 +100,7 @@ export const Line = React.memo(function Line(props) {
 	if (props.outOfRangeScrolling) {
 		return (
 			<div
-				className={`rnp-lyrics-line ${props.line.isInterlude ? 'rnp-interlude' : ''}`}
+				className={`rnp-lyrics-line ${props.line.isInterlude ? 'rnp-interlude' : ''} ${props.line.isDuet ? 'is-duet' : ''}`}
 				offset={offset}
 				style={{display: 'none'}}
 			/>
@@ -323,7 +323,7 @@ export const Line = React.memo(function Line(props) {
 
 	return (
 		<div
-			className={`rnp-lyrics-line ${offset < 0 ? 'passed' : ''} ${props.line.isInterlude ? 'rnp-interlude' : ''}`}
+			className={`rnp-lyrics-line ${offset < 0 ? 'passed' : ''} ${props.line.isInterlude ? 'rnp-interlude' : ''} ${props.line.isDuet ? 'is-duet' : ''}`}
 			offset={offset}
 			onClick={() => props.jumpToTime(props.line.time + 50)}
 			onContextMenu={(e) => {

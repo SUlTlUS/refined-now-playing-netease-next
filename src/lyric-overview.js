@@ -56,6 +56,7 @@ export function LyricOverview(props) {
 							${index == props.currentLine ? 'current' : ''}
 							${index < props.currentLine ? 'passed' : ''}
 							${line.isInterlude ? 'interlude' : ''}
+							${line.isDuet ? 'is-duet' : ''}
 						`}
 						onContextMenu={(e) => {
 							e.preventDefault();
