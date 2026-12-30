@@ -1,10 +1,10 @@
 # Refined Now Playing Next
 
 ![GitHub Release](https://img.shields.io/github/v/release/SUlTlUS/refined-now-playing-netease-next)
-![NCM Version](https://img.shields.io/badge/NCM-%3E%203.1.11-e60026)
+![NCM Version](https://img.shields.io/badge/NCM-%3E%3D%203.1.11-e60026)
 ![BetterNCM](https://img.shields.io/badge/BetterNCM-%3E%3D%201.0.0-4c9aff)
 
-为新版网易云音乐（3.x）重新设计的正在播放页面与歌词体验 [BetterNCM](https://github.com/MicroCBer/BetterNCM) 插件，基于 **Refined Now Playing** 持续维护与适配。
+为新版网易云音乐（3.x）重新设计的正在播放页面与歌词体验 [BetterNCM](https://github.com/MicroCBer/BetterNCM) 插件，基于 [**Refined Now Playing**](https://github.com/solstice23/refined-now-playing-netease) 维护与适配。
 
 ## 效果预览
 

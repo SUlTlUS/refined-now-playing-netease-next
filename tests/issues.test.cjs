@@ -955,3 +955,121 @@ test('applyDuetMetadata applies duetTimes and detects LRC speaker prefixes clean
 	api.applyDuetMetadata(soloLines, {});
 	assert.equal(soloLines.some((l) => l.isDuet), false);
 });
+
+test('window.rnpLyricAlignerBridge is invoked when lyrics lack YRC and updates currentLyrics', async () => {
+	const window = new EventTarget();
+	const document = new EventTarget();
+	const timers = new Set();
+	const schedule = (fn) => { timers.add(fn); return fn; };
+	window.setTimeout = schedule;
+	const flush = async () => {
+		for (let i = 0; i < 6 && timers.size; i += 1) {
+			const batch = Array.from(timers);
+			timers.clear();
+			for (const fn of batch) await fn();
+		}
+	};
+
+	const bridgeCalls = [];
+	window.rnpLyricAlignerBridge = {
+		version: '0.1.0',
+		async alignLyrics({ songId, lines, onUpdate }) {
+			bridgeCalls.push({ songId, lineCount: lines.length });
+			onUpdate({
+				yrc: { lyric: '[1000,600](1000,300,0)你(1300,300,0)好' },
+				source: { name: 'HubertFA', externalAligner: true },
+			});
+		},
+	};
+
+	const api = {
+		getPlayingSongId: () => 'local-1',
+		getNCMStore: () => ({ getState: () => ({ playing: {} }), subscribe: () => () => {} }),
+		appendRegisterCall() {},
+		fetchLyricsBySongId: async () => ({ lrc: { lyric: '[00:01.00]你好' }, source: { name: 'Local' } }),
+	};
+	const modules = {
+		'./amll-ttml.js': { applyDuetMetadata: (lines) => lines, fetchAmllTtmlLyrics: async () => null },
+		'./liblyric/index.ts': { parseLyric },
+		'./local-lyrics.js': {},
+		'./ncm-compat.js': api,
+		'./utils.js': { getSetting: (_k, d) => d, cyrb53: (t) => t },
+	};
+	load('lyric-provider.js', {
+		window,
+		document,
+		require: (name) => modules[name],
+		setTimeout: schedule,
+		clearTimeout: (fn) => timers.delete(fn),
+		setInterval: () => 1,
+		clearInterval: () => {},
+		CustomEvent: class extends Event { constructor(name, init) { super(name); this.detail = init.detail; } },
+	});
+
+	await flush();
+	assert.deepEqual(bridgeCalls, [{ songId: 'local-1', lineCount: 1 }]);
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'HubertFA');
+	assert.equal(window.currentLyrics.lyrics[0].dynamicLyric.length, 2);
+});
+
+test('window.rnpLyricAlignerBridge still runs after synchronous onProcessLyrics followed by Load', async () => {
+	const window = new EventTarget();
+	const document = new EventTarget();
+	const timers = new Set();
+	const schedule = (fn) => { timers.add(fn); return fn; };
+	window.setTimeout = schedule;
+	const flush = async () => {
+		for (let i = 0; i < 8 && timers.size; i += 1) {
+			const batch = Array.from(timers);
+			timers.clear();
+			for (const fn of batch) await fn();
+		}
+	};
+
+	const listeners = new Map();
+	const bridgeCalls = [];
+	window.rnpLyricAlignerBridge = {
+		version: '0.1.0',
+		async alignLyrics({ songId, lines, onUpdate }) {
+			bridgeCalls.push({ songId, lineCount: lines.length });
+			onUpdate({
+				yrc: { lyric: '[1000,600](1000,300,0)你(1300,300,0)好' },
+				source: { name: 'HubertFA', externalAligner: true },
+			});
+		},
+	};
+
+	const api = {
+		getPlayingSongId: () => 'local-2',
+		getNCMStore: () => null,
+		appendRegisterCall(name, _target, handler) {
+			listeners.set(name, handler);
+		},
+		fetchLyricsBySongId: async () => ({ lrc: { lyric: '[00:01.00]你好' }, source: { name: 'Local' } }),
+	};
+	const modules = {
+		'./amll-ttml.js': { applyDuetMetadata: (lines) => lines, fetchAmllTtmlLyrics: async () => null },
+		'./liblyric/index.ts': { parseLyric },
+		'./local-lyrics.js': {},
+		'./ncm-compat.js': api,
+		'./utils.js': { getSetting: (_k, d) => d, cyrb53: (t) => t },
+	};
+	load('lyric-provider.js', {
+		window,
+		document,
+		require: (name) => modules[name],
+		setTimeout: schedule,
+		clearTimeout: (fn) => timers.delete(fn),
+		setInterval: () => 1,
+		clearInterval: () => {},
+		CustomEvent: class extends Event { constructor(name, init) { super(name); this.detail = init.detail; } },
+	});
+
+	window.onProcessLyrics({ lrc: { lyric: '[00:01.00]你好' }, source: { name: 'Local' } }, 'local-2');
+	listeners.get('Load')();
+	await flush();
+
+	assert.deepEqual(bridgeCalls, [{ songId: 'local-2', lineCount: 1 }]);
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'HubertFA');
+	assert.equal(window.currentLyrics.lyrics[0].dynamicLyric.length, 2);
+});
