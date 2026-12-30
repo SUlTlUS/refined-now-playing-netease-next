@@ -132,13 +132,14 @@ body.original-lyric-bold {
 	}*/
     max-width: calc(100% - 60px);
 	$idle-opacity: 0.4;
-	&[offset='0'] > div{ 
+	&[offset='0'] > div,
+	&.is-active > div{ 
 		opacity: 0.8;
 		&.rnp-lyrics-line-original {
 			opacity: 1;
 		}
 	}
-	&:not([offset='0']) > div{
+	&:not([offset='0']):not(.is-active) > div{
 		opacity: $idle-opacity;
 		transition-delay: 0s;
 		&.rnp-lyrics-line-romaji {
@@ -247,7 +248,8 @@ body.rnp-karaoke-animation-float .rnp-lyrics-line {
 		will-change: opacity, transform;
 	}
 	$idle-opacity: 0.4;
-	&[offset='0'] > div{ 
+	&[offset='0'] > div,
+	&.is-active > div{ 
 		&.rnp-lyrics-line-karaoke {
 			opacity: 1;
 			.rnp-karaoke-word:not(.lyricbar-karaoke-word) {
@@ -258,7 +260,7 @@ body.rnp-karaoke-animation-float .rnp-lyrics-line {
 			}
 		}
 	}
-	&:not([offset='0']) > div{
+	&:not([offset='0']):not(.is-active) > div{
 		&.rnp-lyrics-line-karaoke {
 			opacity: 1;
 			.rnp-karaoke-word:not(.lyricbar-karaoke-word) {
@@ -316,7 +318,8 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 			}
 		}
 	}
-	&[offset='0'] > div{ 
+	&[offset='0'] > div,
+	&.is-active > div{ 
 		&.rnp-lyrics-line-karaoke {
 			.rnp-karaoke-word {
 				transform: translateY(-1px);
@@ -331,7 +334,7 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 			}
 		}
 	}
-	&:not([offset='0']) > div{
+	&:not([offset='0']):not(.is-active) > div{
 		&.rnp-lyrics-line-karaoke {
 			opacity: 1;
 			.rnp-karaoke-word {

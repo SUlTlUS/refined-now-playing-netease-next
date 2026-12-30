@@ -4,15 +4,22 @@
 import { parseLyric } from './liblyric/index.ts';
 import { cyrb53, getSetting } from './utils.js';
 import { appendRegisterCall, fetchLyricsBySongId, getNCMStore, getPlayingSongId } from './ncm-compat.js';
-import { applyDuetMetadata, fetchAmllTtmlLyrics } from './amll-ttml.js';
+import { applyDuetMetadata, fetchAmllTtmlLyrics, selectTtmlTranslationLyric } from './amll-ttml.js';
+import { DEFAULT_LYRIC_SOURCE_ORDER, parseLyricSourceOrder } from './lyric-source-order.js';
 import './local-lyrics.js';
+
+// Only enable delayed output when this build follows the aligner's audio clock.
+window.rnpSupportsAudibleClock = true;
 
 const preProcessLyrics = (lyrics) => {
 	if (!lyrics) return null;
 	if (!lyrics.lrc) lyrics.lrc = {};
 
 	const original = (lyrics?.lrc?.lyric ?? '').replace(/\u3000/g, ' ');
-	const translation = lyrics?.ytlrc?.lyric ?? lyrics?.ttlrc?.lyric ?? lyrics?.tlyric?.lyric ?? '';
+	const preferredTtmlTranslation = lyrics?.tlyricByLang
+		? (selectTtmlTranslationLyric?.(lyrics.tlyricByLang, getSetting('lyric-translation-lang', 'zh-Hans')) ?? '')
+		: '';
+	const translation = lyrics?.ytlrc?.lyric ?? lyrics?.ttlrc?.lyric ?? (preferredTtmlTranslation || lyrics?.tlyric?.lyric || '');
 	const roma = lyrics?.yromalrc?.lyric ?? lyrics?.romalrc?.lyric ?? '';
 	const dynamic = original.trim() && getSetting('prefer-line-lyrics', false) ? '' : lyrics?.yrc?.lyric ?? '';
 	const approxLines = original.match(/\[(.*?)\]/g)?.length ?? 0;
@@ -63,6 +70,7 @@ const buildLyricFingerprint = (rawLyrics, songID) => {
 		rawLyrics?.ttlrc?.lyric ?? '',
 		rawLyrics?.romalrc?.lyric ?? '',
 		rawLyrics?.yromalrc?.lyric ?? '',
+		rawLyrics?.tlyricByLang ? getSetting('lyric-translation-lang', 'zh-Hans') : '',
 		rawLyrics?.source?.name ?? '',
 		rawLyrics?.data ?? '',
 	].join('::');
@@ -190,8 +198,12 @@ const emitProcessedLyrics = async (_rawLyrics, songID = '') => {
 
 		const activeSongId = getPlayingSongId();
 		if (activeSongId && activeSongId !== resolvedSongId) return;
+		// A new timing pass for the displayed song must not reset the scroll target.
+		const previous = window.currentLyrics;
 		const lyrics = {
 			songId: resolvedSongId,
+			amend: resolvedSongId !== '0' && previous?.songId === resolvedSongId
+				&& Boolean(previous.lyrics?.length && processedLyrics.length),
 			lyrics: processedLyrics,
 			contributors: {},
 		};
@@ -289,60 +301,150 @@ const refreshLyricsFromCurrentSong = async (songID = getPlayingSongId(), { force
 			return;
 		}
 
-		emitProcessedLyrics(rawLyrics, resolvedSongId);
-		lastRefreshedSongId = resolvedSongId;
-
-		let hasYrc = Boolean(rawLyrics?.yrc?.lyric?.trim());
-		const shouldTryAmll = (
+		const aligner = window.rnpLyricAlignerBridge;
+		const isApiInterceptedYrc = Boolean(rawLyrics?.source?.apiIntercepted);
+		const isPreInjectedAmll = rawLyrics?.source?.name === 'AMLL TTML DB' && Boolean(rawLyrics?.yrc?.lyric?.trim());
+		const hasOfficialYrc = Boolean(rawLyrics?.yrc?.lyric?.trim()) && !isApiInterceptedYrc && !isPreInjectedAmll;
+		const preferLine = getSetting('prefer-line-lyrics', false);
+		const isLocal = rawLyrics?.source?.name === 'Local';
+		const canTryAmll = (
 			getSetting('enable-amll-ttml-db', true)
-			&& !getSetting('prefer-line-lyrics', false)
+			&& !preferLine
 			&& /^[1-9]\d*$/.test(resolvedSongId)
-			&& rawLyrics?.source?.name !== 'Local'
-			&& !hasYrc
+			&& !isLocal
 		);
-		if (shouldTryAmll) {
-			const ttmlPayload = await fetchAmllTtmlLyrics(resolvedSongId, { signal: abortController.signal });
-			if (ttmlPayload && !abortController.signal.aborted && getPlayingSongId() === resolvedSongId) {
-				hasYrc = Boolean(ttmlPayload?.yrc?.lyric?.trim()) || hasYrc;
-				const merged = {
-					...rawLyrics,
-					yrc: ttmlPayload.yrc,
-					lrc: rawLyrics?.lrc?.lyric?.trim() ? rawLyrics.lrc : ttmlPayload.lrc,
-					...(ttmlPayload.tlyric && !rawLyrics?.tlyric?.lyric?.trim() && !rawLyrics?.ytlrc?.lyric?.trim() ? { tlyric: ttmlPayload.tlyric } : {}),
-					...(ttmlPayload.romalrc && !rawLyrics?.romalrc?.lyric?.trim() && !rawLyrics?.yromalrc?.lyric?.trim() ? { romalrc: ttmlPayload.romalrc } : {}),
-					...(ttmlPayload.duetTimes ? { duetTimes: ttmlPayload.duetTimes } : {}),
-					source: ttmlPayload.source,
-				};
-				emitProcessedLyrics(merged, resolvedSongId);
+		const canUseAligner = (
+			typeof aligner?.alignLyrics === 'function'
+			&& !preferLine
+			&& Boolean(rawLyrics?.lrc?.lyric?.trim())
+		);
+		const savedOrder = getSetting('lyric-source-order', '');
+		const priority = savedOrder
+			? parseLyricSourceOrder(savedOrder)
+			: (typeof aligner?.getPriorityOrder === 'function'
+				? parseLyricSourceOrder(aligner.getPriorityOrder())
+				: DEFAULT_LYRIC_SOURCE_ORDER);
+
+		if (preferLine || isLocal) {
+			emitProcessedLyrics(rawLyrics, resolvedSongId);
+			lastRefreshedSongId = resolvedSongId;
+			if (hasOfficialYrc) {
+				aligner?.notifyExternalWordLyrics?.(resolvedSongId, 'official');
+			} else if (isLocal && canUseAligner) {
+				const alignInputLyrics = isApiInterceptedYrc ? { ...rawLyrics, yrc: undefined } : rawLyrics;
+				const baseLines = preProcessLyrics(alignInputLyrics);
+				if (Array.isArray(baseLines) && baseLines.length > 0) {
+					await aligner.alignLyrics({
+						songId: resolvedSongId,
+						lines: baseLines,
+						rawLyrics: alignInputLyrics,
+						signal: abortController.signal,
+						onUpdate: (payload) => {
+							if (!payload?.yrc?.lyric || abortController.signal.aborted || getPlayingSongId() !== resolvedSongId) {
+								return;
+							}
+							emitProcessedLyrics({
+								...rawLyrics,
+								yrc: payload.yrc,
+								...(payload.duetTimes ? { duetTimes: payload.duetTimes } : {}),
+								...(payload.source ? { source: payload.source } : {}),
+							}, resolvedSongId);
+						},
+					});
+				}
 			}
+			return;
 		}
 
-		const aligner = window.rnpLyricAlignerBridge;
-		if (
-			typeof aligner?.alignLyrics === 'function'
-			&& !getSetting('prefer-line-lyrics', false)
-			&& !hasYrc
-			&& Boolean(rawLyrics?.lrc?.lyric?.trim())
-		) {
-			const baseLines = preProcessLyrics(rawLyrics);
-			if (Array.isArray(baseLines) && baseLines.length > 0) {
-				await aligner.alignLyrics({
-					songId: resolvedSongId,
-					lines: baseLines,
-					rawLyrics,
-					signal: abortController.signal,
-					onUpdate: (payload) => {
-						if (!payload?.yrc?.lyric || abortController.signal.aborted || getPlayingSongId() !== resolvedSongId) {
-							return;
-						}
-						emitProcessedLyrics({
+		// Emit base LRC immediately before async source selection so UI never flashes stale predictions.
+		const topSource = priority[0];
+		if ((topSource === 'official' && hasOfficialYrc) || (topSource === 'amll' && isPreInjectedAmll)) {
+			emitProcessedLyrics(rawLyrics, resolvedSongId);
+		} else {
+			emitProcessedLyrics({ ...rawLyrics, yrc: undefined, source: undefined }, resolvedSongId);
+		}
+		lastRefreshedSongId = resolvedSongId;
+
+		for (const src of priority) {
+			if (abortController.signal.aborted || getPlayingSongId() !== resolvedSongId) {
+				return;
+			}
+			if (src === 'official') {
+				if (hasOfficialYrc) {
+					emitProcessedLyrics(rawLyrics, resolvedSongId);
+					aligner?.notifyExternalWordLyrics?.(resolvedSongId, 'official');
+					return;
+				}
+			} else if (src === 'amll') {
+				if (isPreInjectedAmll) {
+					emitProcessedLyrics(rawLyrics, resolvedSongId);
+					aligner?.notifyExternalWordLyrics?.(resolvedSongId, 'AMLL TTML DB');
+					return;
+				}
+				if (canTryAmll) {
+					const ttmlPayload = await fetchAmllTtmlLyrics(resolvedSongId, { signal: abortController.signal });
+					if (abortController.signal.aborted || getPlayingSongId() !== resolvedSongId) {
+						return;
+					}
+					if (ttmlPayload?.yrc?.lyric?.trim()) {
+						const amllBeforeOfficial = priority.indexOf('amll') < priority.indexOf('official');
+						const hasRawTranslation = Boolean(rawLyrics?.tlyric?.lyric?.trim() || rawLyrics?.ytlrc?.lyric?.trim() || rawLyrics?.ttlrc?.lyric?.trim());
+						const hasRawRomaji = Boolean(rawLyrics?.romalrc?.lyric?.trim() || rawLyrics?.yromalrc?.lyric?.trim());
+						const useTtmlTranslation = Boolean(ttmlPayload.tlyric) && (amllBeforeOfficial || !hasRawTranslation);
+						const useTtmlRomaji = Boolean(ttmlPayload.romalrc) && (amllBeforeOfficial || !hasRawRomaji);
+						const merged = {
 							...rawLyrics,
-							yrc: payload.yrc,
-							...(payload.duetTimes ? { duetTimes: payload.duetTimes } : {}),
-							...(payload.source ? { source: payload.source } : {}),
-						}, resolvedSongId);
-					},
-				});
+							yrc: ttmlPayload.yrc,
+							lrc: (amllBeforeOfficial && ttmlPayload.lrc?.lyric?.trim())
+								? ttmlPayload.lrc
+								: (rawLyrics?.lrc?.lyric?.trim() ? rawLyrics.lrc : ttmlPayload.lrc),
+							...(useTtmlTranslation
+								? {
+									tlyric: ttmlPayload.tlyric,
+									...(ttmlPayload.tlyricByLang ? { tlyricByLang: ttmlPayload.tlyricByLang } : {}),
+									...(amllBeforeOfficial ? { ytlrc: undefined, ttlrc: undefined } : {}),
+								}
+								: {}),
+							...(useTtmlRomaji
+								? {
+									romalrc: ttmlPayload.romalrc,
+									...(amllBeforeOfficial ? { yromalrc: undefined } : {}),
+								}
+								: {}),
+							...(ttmlPayload.duetTimes ? { duetTimes: ttmlPayload.duetTimes } : {}),
+							...(ttmlPayload.duetEntries ? { duetEntries: ttmlPayload.duetEntries } : {}),
+							source: ttmlPayload.source,
+						};
+						emitProcessedLyrics(merged, resolvedSongId);
+						aligner?.notifyExternalWordLyrics?.(resolvedSongId, 'AMLL TTML DB');
+						return;
+					}
+				}
+			} else if (src === 'aligner') {
+				if (canUseAligner) {
+					const alignInputLyrics = { ...rawLyrics, yrc: undefined, source: isPreInjectedAmll ? undefined : rawLyrics?.source };
+					const baseLines = preProcessLyrics(alignInputLyrics);
+					if (Array.isArray(baseLines) && baseLines.length > 0) {
+						await aligner.alignLyrics({
+							songId: resolvedSongId,
+							lines: baseLines,
+							rawLyrics: alignInputLyrics,
+							signal: abortController.signal,
+							onUpdate: (payload) => {
+								if (!payload?.yrc?.lyric || abortController.signal.aborted || getPlayingSongId() !== resolvedSongId) {
+									return;
+								}
+								emitProcessedLyrics({
+									...rawLyrics,
+									yrc: payload.yrc,
+									...(payload.duetTimes ? { duetTimes: payload.duetTimes } : {}),
+									...(payload.source ? { source: payload.source } : {}),
+								}, resolvedSongId);
+							},
+						});
+						return;
+					}
+				}
 			}
 		}
 	} catch (error) {
@@ -375,17 +477,27 @@ const scheduleLyricsRefresh = (delay = 120, force = false) => {
 	}, delay);
 };
 
+document.addEventListener?.('rnp-lyric-source-order-changed', () => {
+	const songId = getPlayingSongId();
+	if (songId && songId !== '0') {
+		currentRawLyricFingerprint = null;
+		refreshLyricsFromCurrentSong(songId, { force: true });
+	}
+});
+
 document.addEventListener?.('rnp-lyric-format-changed', () => {
 	if (lastRawLyrics && lastFetchedSongId === getPlayingSongId()) {
 		const amllEnabled = getSetting('enable-amll-ttml-db', true);
 		const isFromAmll = lastRawLyrics?.source?.name === 'AMLL TTML DB';
 		const hasExternalAligner = typeof window.rnpLyricAlignerBridge?.alignLyrics === 'function';
+		const hasPriorityControl = typeof window.rnpLyricAlignerBridge?.getPriorityOrder === 'function';
 		const isFromExternalAligner = Boolean(lastRawLyrics?.source?.externalAligner);
 		if (
 			(amllEnabled && !lastRawLyrics?.yrc?.lyric?.trim())
 			|| (!amllEnabled && isFromAmll)
 			|| (hasExternalAligner && !lastRawLyrics?.yrc?.lyric?.trim())
 			|| isFromExternalAligner
+			|| hasPriorityControl
 		) {
 			refreshLyricsFromCurrentSong(lastFetchedSongId, { force: true });
 			return;
@@ -411,7 +523,7 @@ window.addEventListener('rnp-lyric-page-opened', () => {
 		lyricFetchAbortController?.abort();
 		scheduleLyricsRefresh();
 	});
-	scheduleLyricsRefresh(0, true);
+	if (!window.rnpLyricAlignerBridge?.isDelaying?.(track)) scheduleLyricsRefresh(0, true);
 });
 window.addEventListener('rnp-lyric-page-closed', () => {
 	unsubscribeTrack?.();

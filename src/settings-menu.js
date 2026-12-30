@@ -8,6 +8,12 @@ import { FontSettings, applySavedCustomFontStyle } from './font-settings.js';
 import { whatsNew } from './whats-new.js';
 import { hijackFailureNoticeCheck } from './compatibility-check.js';
 import { animateRnpLayoutTransition } from './layout-transition.js';
+import {
+	DEFAULT_LYRIC_SOURCE_ORDER,
+	LYRIC_SOURCE_ITEMS,
+	parseLyricSourceOrder,
+	serializeLyricSourceOrder,
+} from './lyric-source-order.js';
 
 const addOrRemoveGlobalClassByOption = (className, optionValue) => {
 	document.body.classList.toggle(className, Boolean(optionValue));
@@ -315,6 +321,9 @@ export const createSettingsMenuController = ({
 			const rotateCurvature = getOptionDom('#rotate-curvature');
 			const karaokeAnimation = getOptionDom('#karaoke-animation');
 			const enableAmllTtmlDb = getOptionDom('#enable-amll-ttml-db');
+			const lyricTranslationLang = getOptionDom('#lyric-translation-lang');
+			const lyricSourceOrderList = getOptionDom('#lyric-source-order');
+			const lyricSourceOrderReset = getOptionDom('#lyric-source-order-reset');
 			const lyricDuetAlign = getOptionDom('#lyric-duet-align');
 			const currentLyricAlignmentPercentage = getOptionDom('#current-lyric-alignment-percentage');
 			const lyricStagger = getOptionDom('#lyric-stagger');
@@ -365,6 +374,104 @@ export const createSettingsMenuController = ({
 				bindCheckboxToFunction(enableAmllTtmlDb, () => {
 					document.dispatchEvent(new Event('rnp-lyric-format-changed'));
 				}, true);
+			}
+			if (lyricTranslationLang) {
+				let lyricTranslationLangReady = false;
+				bindSelectGroupToClasses(lyricTranslationLang, 'zh-Hans', (x) => `rnp-lyric-translation-lang-${x}`, () => {
+					if (lyricTranslationLangReady) {
+						document.dispatchEvent(new Event('rnp-lyric-format-changed'));
+					}
+				});
+				lyricTranslationLangReady = true;
+			}
+			if (lyricSourceOrderList) {
+				const sourceItemMap = new Map(LYRIC_SOURCE_ITEMS.map((item) => [item.id, item]));
+				let currentOrder = parseLyricSourceOrder(getSetting('lyric-source-order', ''));
+
+				const updateResetState = () => {
+					if (!lyricSourceOrderReset) return;
+					const isDefault = currentOrder.every((id, idx) => id === DEFAULT_LYRIC_SOURCE_ORDER[idx]);
+					lyricSourceOrderReset.disabled = isDefault;
+				};
+
+				const renderOrderList = () => {
+					lyricSourceOrderList.innerHTML = '';
+					currentOrder.forEach((id, index) => {
+						const meta = sourceItemMap.get(id);
+						if (!meta) return;
+
+						const row = document.createElement('div');
+						row.className = 'rnp-lyric-source-order-item';
+						row.dataset.sourceId = id;
+
+						const rank = document.createElement('span');
+						rank.className = 'rnp-lyric-source-order-rank';
+						rank.textContent = String(index + 1);
+
+						const info = document.createElement('div');
+						info.className = 'rnp-lyric-source-order-info';
+						const title = document.createElement('div');
+						title.className = 'rnp-lyric-source-order-title';
+						title.textContent = meta.label;
+						const desc = document.createElement('div');
+						desc.className = 'rnp-lyric-source-order-desc';
+						desc.textContent = meta.desc;
+						info.appendChild(title);
+						info.appendChild(desc);
+
+						const actions = document.createElement('div');
+						actions.className = 'rnp-lyric-source-order-actions';
+
+						const upBtn = document.createElement('button');
+						upBtn.type = 'button';
+						upBtn.className = 'rnp-lyric-source-order-btn';
+						upBtn.textContent = '↑';
+						upBtn.title = '上移';
+						upBtn.disabled = index === 0;
+						upBtn.addEventListener('click', () => {
+							if (index === 0) return;
+							const next = currentOrder.slice();
+							[next[index - 1], next[index]] = [next[index], next[index - 1]];
+							applyOrder(next);
+						});
+
+						const downBtn = document.createElement('button');
+						downBtn.type = 'button';
+						downBtn.className = 'rnp-lyric-source-order-btn';
+						downBtn.textContent = '↓';
+						downBtn.title = '下移';
+						downBtn.disabled = index === currentOrder.length - 1;
+						downBtn.addEventListener('click', () => {
+							if (index === currentOrder.length - 1) return;
+							const next = currentOrder.slice();
+							[next[index], next[index + 1]] = [next[index + 1], next[index]];
+							applyOrder(next);
+						});
+
+						actions.appendChild(upBtn);
+						actions.appendChild(downBtn);
+						row.appendChild(rank);
+						row.appendChild(info);
+						row.appendChild(actions);
+						lyricSourceOrderList.appendChild(row);
+					});
+					updateResetState();
+				};
+
+				const applyOrder = (nextOrder) => {
+					currentOrder = parseLyricSourceOrder(nextOrder);
+					shouldSettingMenuReload = true;
+					setSetting('lyric-source-order', serializeLyricSourceOrder(currentOrder));
+					renderOrderList();
+					document.dispatchEvent(new Event('rnp-lyric-source-order-changed'));
+				};
+
+				if (lyricSourceOrderReset) {
+					lyricSourceOrderReset.addEventListener('click', () => {
+						applyOrder(DEFAULT_LYRIC_SOURCE_ORDER);
+					});
+				}
+				renderOrderList();
 			}
 			bindSelectGroupToClasses(currentLyricAlignmentPercentage, '50', (x) => `rnp-current-lyric-alignment-${x}`, (x) => {
 				document.dispatchEvent(new CustomEvent('rnp-current-lyric-alignment-percentage', { detail: parseInt(x) }));

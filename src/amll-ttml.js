@@ -132,7 +132,8 @@ const parseParagraphSpans = (innerXml) => {
 		}
 		if (role === 'x-translation') {
 			const text = stripTags(rawContent).trim();
-			if (text) translations.push(text);
+			const lang = getAttr(attrs, 'xml:lang').trim();
+			if (text) translations.push({ lang, text });
 			cursor = closeEnd;
 			continue;
 		}
@@ -206,8 +207,35 @@ const extractSpeakerLabel = (text) => {
 	return '';
 };
 
+const normalizeDuetMatchText = (text = '') => String(text).replace(/\s+/g, '').replace(/\(/g, '（');
+
 export const applyDuetMetadata = (lines, rawLyrics = null) => {
 	if (!Array.isArray(lines) || lines.length === 0) {
+		return lines;
+	}
+
+	const duetEntries = Array.isArray(rawLyrics?.duetEntries) ? rawLyrics.duetEntries : null;
+	if (duetEntries && duetEntries.length > 0) {
+		const consumed = new Set();
+		for (const line of lines) {
+			if (!line || line.isInterlude || line.originalLyric === '') {
+				continue;
+			}
+			const t = Number(line.time);
+			if (!Number.isFinite(t)) {
+				continue;
+			}
+			const normalizedLine = normalizeDuetMatchText(line.originalLyric);
+			const matchIndex = duetEntries.findIndex((entry, idx) => (
+				!consumed.has(idx)
+				&& Math.abs(entry.time - t) <= 20
+				&& (!entry.text || entry.text === normalizedLine)
+			));
+			if (matchIndex !== -1) {
+				consumed.add(matchIndex);
+				line.isDuet = true;
+			}
+		}
 		return lines;
 	}
 
@@ -276,6 +304,60 @@ export const applyDuetMetadata = (lines, rawLyrics = null) => {
 	return lines;
 };
 
+const normalizeTranslationLang = (lang = '') => String(lang ?? '').trim().toLowerCase();
+
+const ZH_HANS_LANGS = new Set(['zh-hans', 'zh-cn', 'zh-sg', 'zh-chs', 'zh']);
+const ZH_HANT_LANGS = new Set(['zh-hant', 'zh-tw', 'zh-hk', 'zh-mo', 'zh-cht']);
+
+const matchTranslationLang = (rawKey, target) => {
+	const key = normalizeTranslationLang(rawKey);
+	const normTarget = normalizeTranslationLang(target);
+	if (!key || !normTarget) return false;
+	if (normTarget === 'zh-hans') {
+		return ZH_HANS_LANGS.has(key);
+	}
+	if (normTarget === 'zh-hant') {
+		return ZH_HANT_LANGS.has(key);
+	}
+	if (normTarget === 'ja' || normTarget === 'en' || normTarget === 'ko') {
+		return key === normTarget || key.startsWith(`${normTarget}-`);
+	}
+	return key === normTarget || key.startsWith(`${normTarget}-`);
+};
+
+export const selectTtmlTranslationLyric = (tlyricByLang, preference = 'zh-Hans') => {
+	if (!tlyricByLang || typeof tlyricByLang !== 'object') {
+		return '';
+	}
+	const entries = Object.entries(tlyricByLang).filter(([, lyric]) => Boolean(lyric));
+	if (entries.length === 0) {
+		return '';
+	}
+
+	const normPref = normalizeTranslationLang(preference) || 'zh-hans';
+	let fallbackTargets;
+	if (normPref === 'zh-hans') {
+		fallbackTargets = ['zh-Hans', 'zh-Hant'];
+	} else if (normPref === 'zh-hant') {
+		fallbackTargets = ['zh-Hant', 'zh-Hans'];
+	} else {
+		fallbackTargets = [preference, 'zh-Hans', 'zh-Hant'];
+	}
+
+	for (const target of fallbackTargets) {
+		const matched = entries.find(([lang]) => matchTranslationLang(lang, target));
+		if (matched) {
+			return matched[1];
+		}
+	}
+
+	const untagged = entries.find(([lang]) => !normalizeTranslationLang(lang));
+	if (untagged) {
+		return untagged[1];
+	}
+	return entries[0][1];
+};
+
 export const parseTtmlToYrcPayload = (ttmlXml) => {
 	const xml = String(ttmlXml ?? '');
 	if (!xml) return null;
@@ -286,9 +368,10 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 
 	const yrcLines = [];
 	const lrcLines = [];
-	const tlyricLines = [];
+	const tlyricLinesByLang = new Map();
 	const romalrcLines = [];
 	const duetTimes = [];
+	const duetEntries = [];
 	let primaryAgent = '';
 
 	const pRegex = /<p\b([^>]*)>([\s\S]*?)<\/p>/gi;
@@ -307,6 +390,7 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 		const lastWord = words[words.length - 1];
 		const lineEnd = pEnd ?? (lastWord.time + lastWord.duration);
 		const lineDuration = Math.max(0, lineEnd - lineBegin);
+		const plainText = words.map((w) => w.word).join('').trim();
 
 		const agent = getAttr(attrs, 'ttm:agent');
 		if (agent && !groupAgents.has(agent)) {
@@ -314,6 +398,10 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 				primaryAgent = agent;
 			} else if (agent !== primaryAgent) {
 				duetTimes.push(lineBegin);
+				duetEntries.push({
+					time: lineBegin,
+					text: normalizeDuetMatchText(plainText),
+				});
 			}
 		}
 
@@ -323,9 +411,24 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 		yrcLines.push(`[${lineBegin},${lineDuration}]${yrcWords}`);
 
 		const timestamp = formatLrcTimestamp(lineBegin);
-		lrcLines.push(`${timestamp}${words.map((w) => w.word).join('').trim()}`);
+		lrcLines.push(`${timestamp}${plainText}`);
 		if (translations.length) {
-			tlyricLines.push(`${timestamp}${translations.join(' / ')}`);
+			const lineBuckets = new Map();
+			for (const item of translations) {
+				const langKey = typeof item === 'string' ? '' : (item.lang || '');
+				const text = typeof item === 'string' ? item : item.text;
+				if (!text) continue;
+				if (!lineBuckets.has(langKey)) {
+					lineBuckets.set(langKey, []);
+				}
+				lineBuckets.get(langKey).push(text);
+			}
+			for (const [langKey, texts] of lineBuckets.entries()) {
+				if (!tlyricLinesByLang.has(langKey)) {
+					tlyricLinesByLang.set(langKey, []);
+				}
+				tlyricLinesByLang.get(langKey).push(`${timestamp}${texts.join(' / ')}`);
+			}
 		}
 		if (romans.length) {
 			romalrcLines.push(`${timestamp}${romans.join(' ')}`);
@@ -336,12 +439,23 @@ export const parseTtmlToYrcPayload = (ttmlXml) => {
 		return null;
 	}
 
+	let tlyricByLang = null;
+	if (tlyricLinesByLang.size > 0) {
+		tlyricByLang = {};
+		for (const [langKey, lines] of tlyricLinesByLang.entries()) {
+			tlyricByLang[langKey] = lines.join('\n');
+		}
+	}
+	const defaultTlyric = selectTtmlTranslationLyric(tlyricByLang, 'zh-Hans');
+
 	return {
 		yrc: { lyric: yrcLines.join('\n') },
 		lrc: { lyric: lrcLines.join('\n') },
-		...(tlyricLines.length ? { tlyric: { lyric: tlyricLines.join('\n') } } : {}),
+		...(defaultTlyric ? { tlyric: { lyric: defaultTlyric } } : {}),
+		...(tlyricByLang ? { tlyricByLang } : {}),
 		...(romalrcLines.length ? { romalrc: { lyric: romalrcLines.join('\n') } } : {}),
 		...(duetTimes.length ? { duetTimes } : {}),
+		...(duetEntries.length ? { duetEntries } : {}),
 		source: { name: 'AMLL TTML DB' },
 	};
 };

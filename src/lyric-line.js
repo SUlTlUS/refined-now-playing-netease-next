@@ -48,6 +48,7 @@ const areLinePropsEqual = (prev, next) => {
 		prev.id !== next.id
 		|| prev.line !== next.line
 		|| prev.currentLine !== next.currentLine
+		|| prev.isActive !== next.isActive
 		|| prev.seekCounter !== next.seekCounter
 		|| prev.playState !== next.playState
 		|| prev.pageOpen !== next.pageOpen
@@ -62,7 +63,8 @@ const areLinePropsEqual = (prev, next) => {
 	) {
 		return false;
 	}
-	if (next.id === next.currentLine && (prev.currentTime !== next.currentTime || prev.getCurrentTime !== next.getCurrentTime)) {
+	const nextIsActive = next.isActive ?? (next.id === next.currentLine);
+	if (nextIsActive && (prev.currentTime !== next.currentTime || prev.getCurrentTime !== next.getCurrentTime)) {
 		return false;
 	}
 	return areTransformsEqual(prev.transforms, next.transforms);
@@ -97,6 +99,7 @@ export const LinePlaceholder = React.memo(function LinePlaceholder(props) {
 
 export const Line = React.memo(function Line(props) {
 	const offset = props.id - props.currentLine;
+	const isActive = props.isActive ?? (props.currentLine === props.id);
 	if (props.outOfRangeScrolling) {
 		return (
 			<div
@@ -114,7 +117,7 @@ export const Line = React.memo(function Line(props) {
 	const getDisplayedCurrentTime = useCallback(() => {
 		return props.getCurrentTime ? props.getCurrentTime() : props.currentTime;
 	}, [props.getCurrentTime, props.currentTime]);
-	const effectiveCurrentTime = props.currentLine === props.id ? getDisplayedCurrentTime() : props.currentTime;
+	const effectiveCurrentTime = isActive ? getDisplayedCurrentTime() : props.currentTime;
 	const getWordAbsoluteTime = (word) => {
 		const wordTime = word?.time ?? 0;
 		// Netease YRC usually stores word timestamps as absolute song time.
@@ -129,7 +132,7 @@ export const Line = React.memo(function Line(props) {
 		return clamp((currentTimeValue - getWordAbsoluteTime(word)) / getWordDuration(word));
 	};
 	const karaokeAnimationFloat = (word) => {
-		if (props.currentLine != props.id) {
+		if (!isActive) {
 			return {
 				transitionDuration: '200ms',
 				transitionDelay: '0ms',
@@ -154,7 +157,7 @@ export const Line = React.memo(function Line(props) {
 		};
 	};
 	const karaokeAnimationSlide = (word) => {
-		if (props.currentLine != props.id) {
+		if (!isActive) {
 			return {
 				transitionDuration: '0ms, 0ms, 0.5s',
 				transitionDelay: '0ms',
@@ -177,7 +180,7 @@ export const Line = React.memo(function Line(props) {
 		};
 	};
 	const karaokeFillerAnimationSlide = (word) => {
-		if (props.currentLine != props.id) {
+		if (!isActive) {
 			return {
 				transitionDuration: '0ms, 0ms, 0.5s',
 				transitionDelay: '0ms',
@@ -294,7 +297,7 @@ export const Line = React.memo(function Line(props) {
 			const animation = glowAnimation.animation;
 			const timing = glowAnimation.timing;
 
-			if (props.currentLine != props.id) {
+			if (!isActive) {
 				if (props.currentLine > props.id) { 
 					if (animation.playState == 'running') {
 						continue;
@@ -318,12 +321,12 @@ export const Line = React.memo(function Line(props) {
 			//console.log(effectiveCurrentTime, timing.wordTime, effectiveCurrentTime - timing.wordTime);
 		}
 
-	}, [props.currentLine, props.useKaraokeLyrics, props.seekCounter, props.karaokeAnimation, props.playState, props.lyricGlow, props.pageOpen, effectiveCurrentTime]);
+	}, [props.currentLine, isActive, props.useKaraokeLyrics, props.seekCounter, props.karaokeAnimation, props.playState, props.lyricGlow, props.pageOpen, effectiveCurrentTime]);
 
 
 	return (
 		<div
-			className={`rnp-lyrics-line ${offset < 0 ? 'passed' : ''} ${props.line.isInterlude ? 'rnp-interlude' : ''} ${props.line.isDuet ? 'is-duet' : ''}`}
+			className={`rnp-lyrics-line ${offset < 0 && !isActive ? 'passed' : ''} ${isActive ? 'is-active' : ''} ${props.line.isInterlude ? 'rnp-interlude' : ''} ${props.line.isDuet ? 'is-duet' : ''}`}
 			offset={offset}
 			onClick={() => props.jumpToTime(props.line.time + 50)}
 			onContextMenu={(e) => {

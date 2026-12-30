@@ -1,6 +1,7 @@
 import './lyric-provider.js';
 import { getSetting, setSetting } from './utils.js';
 import { LinePlaceholder, Line, Interlude, Contributors } from './lyric-line.js';
+import { getActiveLyricLineIndexes, getContiguousActiveSpan } from './lyric-active.js';
 import { Scrollbar } from './lyric-scrollbar.js';
 import { LyricOverview } from './lyric-overview.js';
 import { appendRegisterCall, getIsPlayingFromPlayStateEvent, getPlayerButton, isPlayerPlaying, removeRegisterCall, seekPlayingPosition } from './ncm-compat.js';
@@ -109,6 +110,12 @@ export function Lyrics(props) {
 		_currentLine.current = x;
 		_setCurrentLine(x);
 	}
+	const [activeLines, setActiveLines] = useState([0]);
+	const _activeLinesKey = useRef('0');
+	const activeLineSet = useMemo(() => new Set(activeLines), [activeLines]);
+	const [scrollActiveLines, setScrollActiveLines] = useState([0]);
+	const _scrollActiveLinesKey = useRef('0');
+	const scrollActiveLineSet = useMemo(() => new Set(scrollActiveLines), [scrollActiveLines]);
 	const [currentLineForScrolling, setCurrentLineForScrolling] = useState(0);	// 为提前 0.2s 滚动，使滚动 delay 与逐词歌词对应 而设置的 提前的，仅用于滚动的 currentLine
 
 	const [globalOffset, setGlobalOffset, _globalOffset] = useRefState(parseInt(getSetting('lyric-offset', 0)));
@@ -147,6 +154,7 @@ export function Lyrics(props) {
 	const overviewContainerRef = useRef(null);
 
 	const [lineTransforms, setLineTransforms] = useState([]);
+	const lineTransformsRef = useRef([]);
 	const shouldTransit = useRef(true);
 
 	const [allToNonInterludeLyricsMapping, setAllToNonInterludeLyricsMapping] = useState([]); // 所有歌词 index -> 非间奏歌词 index (间奏歌词则是往前最近的非间奏歌词)
@@ -178,6 +186,8 @@ export function Lyrics(props) {
 	}, [pageOpen]);
 
 	const getLiveCurrentTimeRaw = useCallback(() => {
+		const audible = window.rnpLyricAlignerBridge?.getAudibleTime?.();
+		if (Number.isFinite(audible)) return audible;
 		const elapsed = _playState.current ? Math.max(0, nowInMs() - currentTimeAnchor.current) : 0;
 		return currentTime.current + elapsed;
 	}, []);
@@ -225,6 +235,10 @@ export function Lyrics(props) {
 			setScrollingMode(false);
 			setCurrentLine(0);
 			setCurrentLineForScrolling(0);
+			_activeLinesKey.current = '0';
+			setActiveLines([0]);
+			_scrollActiveLinesKey.current = '0';
+			setScrollActiveLines([0]);
 		}
 		setLyrics(e.detail.lyrics);
 		setHasTranslation(e.detail.lyrics.some((x) => x.translatedLyric));
@@ -236,7 +250,6 @@ export function Lyrics(props) {
 
 		if (e.detail.amend) {
 			shouldTransit.current = true;
-			setRecalcCounter(+ new Date());
 		}
 	}
 
@@ -429,42 +442,58 @@ export function Lyrics(props) {
 
 		if (!scrollingMode) recalcHeightOfItems();
 		//console.log(currentLine, current);
-		//transforms[current].top = containerHeight / 2 - heightOfItems.current[current] / 2;
-		transforms[current].top = 
-			containerRef.current.clientHeight * (currentLyricAlignmentPercentage * 0.01) - 
-			heightOfItems.current[current] / 2;
-		transforms[current].scale = 1;
-		transforms[current].delay = delayByOffset(0);
-		transforms[current].blur = blurByOffset(0);
+		const { firstActive, lastActive } = getContiguousActiveSpan(scrollActiveLineSet, current, scrollingMode);
 		const currentLineHeight = heightOfItems.current[current];
 		if (lyrics[current]?.isInterlude && !scrollingMode) {
 			// temporary heighten the interlude line
 			heightOfItems.current[current] = currentLineHeight + 50;
 		}
-		// all lines before current
-		for (let i = current - 1; i >= 0; i--) {
-			transforms[i].scale = scaleByOffset(current - i);
-			transforms[i].blur = blurByOffset(i - current);
-			transforms[i].opacity = opacityByOffset(i - current);
+		let activeBlockHeight = 0;
+		for (let i = firstActive; i <= lastActive; i++) {
+			activeBlockHeight += heightOfItems.current[i] ?? 0;
+		}
+		activeBlockHeight += space * (lastActive - firstActive);
+		transforms[firstActive].top =
+			containerRef.current.clientHeight * (currentLyricAlignmentPercentage * 0.01) -
+			activeBlockHeight / 2;
+		for (let i = firstActive; i <= lastActive; i++) {
+			transforms[i].scale = scaleByOffset(0);
+			transforms[i].blur = blurByOffset(0);
+			transforms[i].opacity = opacityByOffset(0);
+			transforms[i].delay = delayByOffset(0);
+			if (i > firstActive) {
+				const previousScaledHeight = heightOfItems.current[i - 1] * transforms[i - 1].scale;
+				transforms[i].top = transforms[i - 1].top + previousScaledHeight + space;
+			}
+		}
+		// all lines before firstActive
+		for (let i = firstActive - 1; i >= 0; i--) {
+			const effOffset = i - firstActive;
+			const isSimultaneousActive = !scrollingMode && scrollActiveLineSet.has(i);
+			transforms[i].scale = isSimultaneousActive ? scaleByOffset(0) : scaleByOffset(-effOffset);
+			transforms[i].blur = isSimultaneousActive ? blurByOffset(0) : blurByOffset(effOffset);
+			transforms[i].opacity = isSimultaneousActive ? opacityByOffset(0) : opacityByOffset(effOffset);
 			let scaledHeight = heightOfItems.current[i] * transforms[i].scale;
 			transforms[i].top = transforms[i + 1].top - scaledHeight - space;
-			transforms[i].delay = delayByOffset(i - current);
+			transforms[i].delay = isSimultaneousActive ? delayByOffset(0) : delayByOffset(effOffset);
 			setRotateTransform(transforms[i], transforms[current].top - transforms[i].top, heightOfItems.current[i] * transforms[i].scale);
 		}
-		// all lines after current
-		for (let i = current + 1; i < lyrics.length; i++) {
-			transforms[i].scale = scaleByOffset(i - current);
-			transforms[i].blur = blurByOffset(i - current);
-			transforms[i].opacity = opacityByOffset(i - current);
+		// all lines after lastActive
+		for (let i = lastActive + 1; i < lyrics.length; i++) {
+			const effOffset = i - lastActive;
+			const isSimultaneousActive = !scrollingMode && scrollActiveLineSet.has(i);
+			transforms[i].scale = isSimultaneousActive ? scaleByOffset(0) : scaleByOffset(effOffset);
+			transforms[i].blur = isSimultaneousActive ? blurByOffset(0) : blurByOffset(effOffset);
+			transforms[i].opacity = isSimultaneousActive ? opacityByOffset(0) : opacityByOffset(effOffset);
 			const previousScaledHeight = heightOfItems.current[i - 1] * transforms[i - 1].scale;
 			transforms[i].top = transforms[i - 1].top + previousScaledHeight + space;
-			transforms[i].delay = delayByOffset(i - current);
+			transforms[i].delay = isSimultaneousActive ? delayByOffset(0) : delayByOffset(effOffset);
 			setRotateTransform(transforms[i], transforms[current].top - transforms[i].top, heightOfItems.current[i] * transforms[i].scale);
 		}
 		// contributors line
-		transforms[lyrics.length].scale = scaleByOffset(lyrics.length - 1 - current);
-		transforms[lyrics.length].blur = blurByOffset(lyrics.length - 1 - current);
-		transforms[lyrics.length].opacity = opacityByOffset(lyrics.length - 1 - current);
+		transforms[lyrics.length].scale = scaleByOffset(lyrics.length - 1 - lastActive);
+		transforms[lyrics.length].blur = blurByOffset(lyrics.length - 1 - lastActive);
+		transforms[lyrics.length].opacity = opacityByOffset(lyrics.length - 1 - lastActive);
 		if (lyrics.length > 0) {
 			const previousScaledHeight = heightOfItems.current[lyrics.length - 1] * transforms[lyrics.length - 1].scale;
 			transforms[lyrics.length].top = transforms[lyrics.length - 1].top + previousScaledHeight + Math.min(space * 1.5, 90);
@@ -474,7 +503,7 @@ export function Lyrics(props) {
 			transforms[lyrics.length].scale = scaleByOffset(0);
 			transforms[lyrics.length].opacity = opacityByOffset(0);
 		}
-		transforms[lyrics.length].delay = delayByOffset(lyrics.length - current);
+		transforms[lyrics.length].delay = delayByOffset(lyrics.length - lastActive);
 		setRotateTransform(transforms[lyrics.length], transforms[current].top - transforms[lyrics.length].top, heightOfItems.current[lyrics.length] * transforms[lyrics.length].scale);
 		// set the height of interlude line back to normal
 		heightOfItems.current[current] = currentLineHeight;
@@ -493,11 +522,33 @@ export function Lyrics(props) {
 			}
 		}*/
 	
+		if (
+			currentLineForScrolling === previousFocusedLineRef.current
+			&& !scrollingMode
+			&& shouldTransit.current
+			&& transforms.length === lineTransformsRef.current.length
+			&& transforms.every((t, idx) => {
+				const prev = lineTransformsRef.current[idx];
+				return prev
+					&& t.top === prev.top
+					&& t.extraTop === prev.extraTop
+					&& t.left === prev.left
+					&& t.scale === prev.scale
+					&& t.rotate === prev.rotate
+					&& t.blur === prev.blur
+					&& t.opacity === prev.opacity
+					&& t.outOfRangeHidden === prev.outOfRangeHidden;
+			})
+		) {
+			return;
+		}
+		lineTransformsRef.current = transforms;
 		setLineTransforms(transforms);
 		//console.log('transforms', transforms);
 		previousFocusedLineRef.current = currentLineForScrolling;
 	},[
 		currentLineForScrolling,
+		scrollActiveLineSet,
 		containerHeight, containerWidth,
 		resolvedFontSize, lyricFade, lyricZoom, lyricBlur, lyricRotate, RotateCurvature,
 		showTranslation, showRomaji, useKaraokeLyrics,
@@ -538,7 +589,7 @@ export function Lyrics(props) {
 		if (!pageOpenRef.current) {
 			return;
 		}
-		const currentTimeWithOffset = currentTime.current + _globalOffset.current;
+		const currentTimeWithOffset = (window.rnpLyricAlignerBridge?.getAudibleTime?.() ?? currentTime.current) + _globalOffset.current;
 		if (!_lyrics.current) return;
 		let startIndex = 0;
 		if (currentTimeWithOffset - lastTime > 0 && currentTimeWithOffset - lastTime < 50) {
@@ -578,6 +629,18 @@ export function Lyrics(props) {
 		if (!_scrollingMode.current) {
 			setScrollingFocusLine(cur);
 			_scrollingFocusLine.current = cur;
+		}
+		const nextActive = getActiveLyricLineIndexes(_lyrics.current, cur, currentTimeWithOffset);
+		const nextActiveKey = nextActive.join(',');
+		if (nextActiveKey !== _activeLinesKey.current) {
+			_activeLinesKey.current = nextActiveKey;
+			setActiveLines(nextActive);
+		}
+		const nextScrollActive = getActiveLyricLineIndexes(_lyrics.current, curForScrolling, currentTimeWithOffset + scrollingDelay);
+		const nextScrollActiveKey = nextScrollActive.join(',');
+		if (nextScrollActiveKey !== _scrollActiveLinesKey.current) {
+			_scrollActiveLinesKey.current = nextScrollActiveKey;
+			setScrollActiveLines(nextScrollActive);
 		}
 		setCurrentLine(cur);
 		setCurrentLineForScrolling(curForScrolling);
@@ -882,6 +945,7 @@ export function Lyrics(props) {
 						id={index}
 						line={line}
 						currentLine={currentLine}
+						isActive={activeLineSet.has(index)}
 						currentTime={currentTime.current + globalOffset}
 						getCurrentTime={getLiveCurrentTime}
 						seekCounter={seekCounter}

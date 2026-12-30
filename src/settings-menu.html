@@ -244,6 +244,24 @@
 				<label for="enable-amll-ttml-db" class="rnp-checkbox-label">AMLL 逐字歌词回退</label>
 			</div>
 			<span class="rnp-checkbox-note">网易云无逐字歌词时，自动从 AMLL 开源词库补全</span>
+			<div class="rnp-select-group-wrapper">
+				<label for="lyric-translation-lang" class="rnp-select-group-label">译文语言优先</label>
+				<div class="rnp-select-group" id="lyric-translation-lang">
+					<button class="rnp-select-group-btn selected" value="zh-Hans">简中</button>
+					<button class="rnp-select-group-btn" value="zh-Hant">繁中</button>
+					<button class="rnp-select-group-btn" value="ja">日语</button>
+					<button class="rnp-select-group-btn" value="en">英语</button>
+					<button class="rnp-select-group-btn" value="ko">韩语</button>
+				</div>
+			</div>
+			<div class="rnp-lyric-source-order-wrapper">
+				<div class="rnp-lyric-source-order-header">
+					<label class="rnp-select-group-label">歌词源优先级</label>
+					<button type="button" class="rnp-lyric-source-order-reset" id="lyric-source-order-reset">重置</button>
+				</div>
+				<div class="rnp-lyric-source-order-list" id="lyric-source-order"></div>
+				<span class="rnp-checkbox-note">按从上到下顺序优先匹配逐字歌词；将 AMLL 移至首位可覆盖网易云自带逐字</span>
+			</div>
 			<div class="rnp-checkbox-wrapper">
 				<input id="lyric-duet-align" type="checkbox" class="rnp-checkbox">
 				<label for="lyric-duet-align" class="rnp-checkbox-label">对唱歌词</label>
