@@ -11,6 +11,7 @@ import { animateRnpLayoutTransition } from './layout-transition.js';
 import {
 	DEFAULT_LYRIC_SOURCE_ORDER,
 	LYRIC_SOURCE_ITEMS,
+	getVisibleLyricSourceOrder,
 	parseLyricSourceOrder,
 	serializeLyricSourceOrder,
 } from './lyric-source-order.js';
@@ -387,16 +388,33 @@ export const createSettingsMenuController = ({
 			if (lyricSourceOrderList) {
 				const sourceItemMap = new Map(LYRIC_SOURCE_ITEMS.map((item) => [item.id, item]));
 				let currentOrder = parseLyricSourceOrder(getSetting('lyric-source-order', ''));
+				const hasLyricAligner = () => (
+					typeof window.rnpLyricAlignerBridge?.alignLyrics === 'function'
+					|| Boolean(window.loadedPlugins?.['LyricAligner'] || window.loadedPlugins?.['HubertFALyrics'])
+				);
 
-				const updateResetState = () => {
+				const updateResetState = (visibleOrder, alignerAvailable) => {
 					if (!lyricSourceOrderReset) return;
-					const isDefault = currentOrder.every((id, idx) => id === DEFAULT_LYRIC_SOURCE_ORDER[idx]);
+					const defaultVisible = getVisibleLyricSourceOrder(DEFAULT_LYRIC_SOURCE_ORDER, alignerAvailable);
+					const isDefault = visibleOrder.length === defaultVisible.length
+						&& visibleOrder.every((id, idx) => id === defaultVisible[idx]);
 					lyricSourceOrderReset.disabled = isDefault;
 				};
 
+				const swapInCurrentOrder = (idA, idB) => {
+					const idxA = currentOrder.indexOf(idA);
+					const idxB = currentOrder.indexOf(idB);
+					if (idxA === -1 || idxB === -1) return currentOrder;
+					const next = currentOrder.slice();
+					[next[idxA], next[idxB]] = [next[idxB], next[idxA]];
+					return next;
+				};
+
 				const renderOrderList = () => {
+					const alignerAvailable = hasLyricAligner();
+					const visibleOrder = getVisibleLyricSourceOrder(currentOrder, alignerAvailable);
 					lyricSourceOrderList.innerHTML = '';
-					currentOrder.forEach((id, index) => {
+					visibleOrder.forEach((id, index) => {
 						const meta = sourceItemMap.get(id);
 						if (!meta) return;
 
@@ -430,9 +448,7 @@ export const createSettingsMenuController = ({
 						upBtn.disabled = index === 0;
 						upBtn.addEventListener('click', () => {
 							if (index === 0) return;
-							const next = currentOrder.slice();
-							[next[index - 1], next[index]] = [next[index], next[index - 1]];
-							applyOrder(next);
+							applyOrder(swapInCurrentOrder(visibleOrder[index - 1], id));
 						});
 
 						const downBtn = document.createElement('button');
@@ -440,12 +456,10 @@ export const createSettingsMenuController = ({
 						downBtn.className = 'rnp-lyric-source-order-btn';
 						downBtn.textContent = '↓';
 						downBtn.title = '下移';
-						downBtn.disabled = index === currentOrder.length - 1;
+						downBtn.disabled = index === visibleOrder.length - 1;
 						downBtn.addEventListener('click', () => {
-							if (index === currentOrder.length - 1) return;
-							const next = currentOrder.slice();
-							[next[index], next[index + 1]] = [next[index + 1], next[index]];
-							applyOrder(next);
+							if (index === visibleOrder.length - 1) return;
+							applyOrder(swapInCurrentOrder(id, visibleOrder[index + 1]));
 						});
 
 						actions.appendChild(upBtn);
@@ -455,7 +469,7 @@ export const createSettingsMenuController = ({
 						row.appendChild(actions);
 						lyricSourceOrderList.appendChild(row);
 					});
-					updateResetState();
+					updateResetState(visibleOrder, alignerAvailable);
 				};
 
 				const applyOrder = (nextOrder) => {
@@ -471,6 +485,10 @@ export const createSettingsMenuController = ({
 						applyOrder(DEFAULT_LYRIC_SOURCE_ORDER);
 					});
 				}
+				getOptionDom('.rnp-settings-menu-tab[data-tab="lyric"]')?.addEventListener('click', renderOrderList);
+				getOptionDom('#rnp-settings')?.addEventListener('change', (e) => {
+					if (e.target.checked) renderOrderList();
+				});
 				renderOrderList();
 			}
 			bindSelectGroupToClasses(currentLyricAlignmentPercentage, '50', (x) => `rnp-current-lyric-alignment-${x}`, (x) => {

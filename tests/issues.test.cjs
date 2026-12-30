@@ -1197,6 +1197,9 @@ test('parseLyricSourceOrder and serializeLyricSourceOrder normalize all inputs',
 	assert.deepEqual(api.parseLyricSourceOrder(['amll', 'bad', 'amll']), ['amll', 'official', 'aligner']);
 	assert.deepEqual(api.parseLyricSourceOrder('{invalid-json'), ['official', 'amll', 'aligner']);
 	assert.equal(api.serializeLyricSourceOrder(['amll', 'aligner']), '["amll","aligner","official"]');
+	assert.deepEqual(api.getVisibleLyricSourceOrder(['amll', 'aligner', 'official'], false), ['amll', 'official']);
+	assert.deepEqual(api.getVisibleLyricSourceOrder(['amll', 'aligner', 'official'], true), ['amll', 'aligner', 'official']);
+	assert.equal(api.LYRIC_SOURCE_ITEMS.find((item) => item.id === 'aligner')?.label, 'LyricAligner');
 });
 
 test('lyric-provider honors custom lyric-source-order priority', async () => {

@@ -3,7 +3,7 @@ export const DEFAULT_LYRIC_SOURCE_ORDER = ['official', 'amll', 'aligner'];
 export const LYRIC_SOURCE_ITEMS = [
 	{ id: 'official', label: '网易云歌词', desc: '官方逐字 / 逐行歌词' },
 	{ id: 'amll', label: 'AMLL 开源逐字库', desc: 'TTML 逐字 / 对唱 / 多译文' },
-	{ id: 'aligner', label: '外部逐字对齐', desc: '如 HubertFA 本地对齐插件' },
+	{ id: 'aligner', label: 'LyricAligner', desc: '本地逐字对齐插件' },
 ];
 
 const VALID_IDS = new Set(DEFAULT_LYRIC_SOURCE_ORDER);
@@ -46,3 +46,8 @@ export const parseLyricSourceOrder = (raw) => {
 };
 
 export const serializeLyricSourceOrder = (order) => JSON.stringify(parseLyricSourceOrder(order));
+
+export const getVisibleLyricSourceOrder = (order, hasAligner = false) => {
+	const normalized = parseLyricSourceOrder(order);
+	return hasAligner ? normalized : normalized.filter((id) => id !== 'aligner');
+};
