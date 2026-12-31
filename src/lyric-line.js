@@ -1,5 +1,6 @@
 import { copyTextToClipboard } from './utils.js';
 import { showContextMenu } from './context-menu';
+import { groupKaraokeWords } from './karaoke-word-groups.js';
 
 const useState = React.useState;
 const useEffect = React.useEffect;
@@ -237,7 +238,8 @@ export const Line = React.memo(function Line(props) {
 		if (trailingIndexes.length == 0) return;
 
 		const glowAnimation = (index) => {
-			if (!karaokeLineRef.current?.children[index]) return null;
+			const glowTarget = karaokeLineRef.current?.querySelector(`[data-word-index="${index}"]`);
+			if (!glowTarget) return null;
 			const fadeIn = props.line.dynamicLyric[index].duration * 0.6;
 			const keep = props.line.dynamicLyric[index].duration * 0.4;
 			const fadeAway = 500;
@@ -251,7 +253,6 @@ export const Line = React.memo(function Line(props) {
 				wordDuration: props.line.dynamicLyric[index].duration
 			};
 
-			const glowTarget = karaokeLineRef.current?.children[index];
 			const glowAnimation = glowTarget.animate([
 				{filter: 'drop-shadow(0 0 0px rgba(var(--rnp-accent-color-shade-2-rgb), 0)) drop-shadow(0 0 0px rgba(var(--rnp-accent-color-shade-2-rgb), 0))'},
 				{filter: 'drop-shadow(0 0 15px rgba(var(--rnp-accent-color-shade-2-rgb), 1)) drop-shadow(0 0 10px rgba(var(--rnp-accent-color-shade-2-rgb), 0.5))', offset: fadeIn / duration},
@@ -387,17 +388,25 @@ export const Line = React.memo(function Line(props) {
 				...props.transforms?.outOfRangeHidden && {visibility: 'hidden'}
 			}}>
 			{ props.line.dynamicLyric && props.useKaraokeLyrics && !props.outOfRangeKaraoke && <div className="rnp-lyrics-line-karaoke" ref={karaokeLineRef}>
-				{props.line.dynamicLyric.map((word, index) => {
-					return <div
-						key={`${props.karaokeAnimation} ${index}`}
-						ref={karaokeLineRef.current?.children[index]}
-						className={`rnp-karaoke-word ${word?.isCJK ? 'is-cjk' : ''} ${word?.endsWithSpace ? 'end-with-space' : ''}`}
-						style={getKaraokeAnimation(word)}>
-							<span>{word.word}</span>
-							{
-								props.karaokeAnimation == 'slide' && <span className="rnp-karaoke-word-filler" style={getKaraokeFillerAnimation(word)}>{word.word}</span>
-							}
-					</div>
+				{groupKaraokeWords(props.line.dynamicLyric).map((group, gIndex) => {
+					const renderWord = ({ word, index }) => (
+						<div
+							key={`${props.karaokeAnimation} ${index}`}
+							data-word-index={index}
+							className={`rnp-karaoke-word ${word?.isCJK ? 'is-cjk' : ''} ${word?.endsWithSpace ? 'end-with-space' : ''}`}
+							style={getKaraokeAnimation(word)}>
+								<span>{word.word}</span>
+								{
+									props.karaokeAnimation == 'slide' && <span className="rnp-karaoke-word-filler" style={getKaraokeFillerAnimation(word)}>{word.word}</span>
+								}
+						</div>
+					);
+					if (group.length > 1) {
+						return <span key={`grp-${gIndex}`} className="rnp-karaoke-word-group">
+							{group.map(renderWord)}
+						</span>;
+					}
+					return renderWord(group[0]);
 				})}
 			</div> }
 			{ !(props.line.dynamicLyric && props.useKaraokeLyrics && !props.outOfRangeKaraoke) && props.line.originalLyric && <div className="rnp-lyrics-line-original">

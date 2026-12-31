@@ -1730,3 +1730,35 @@ test('late Redux dispatch does not overwrite resolved AMLL source and official l
 	assert.equal(callbackLines[1].isDuet, true);
 	assert.equal(callbackLines[1].translatedLyric, '对唱');
 });
+
+test('groupKaraokeWords keeps contiguous Latin syllables together without grouping CJK or separate words', () => {
+	const nodeFs = require('node:fs');
+	const nodePath = require('node:path');
+	const nodeVm = require('node:vm');
+	const src = nodeFs.readFileSync(nodePath.join(__dirname, '..', 'src', 'karaoke-word-groups.js'), 'utf8')
+		.replace('export const groupKaraokeWords', 'const groupKaraokeWords');
+	const sandbox = {};
+	nodeVm.runInNewContext(`${src}\nresult = groupKaraokeWords;`, sandbox);
+	const groupKaraokeWords = sandbox.result;
+
+	const line = [
+		{ word: 'beau', isCJK: false, endsWithSpace: false },
+		{ word: 'ti', isCJK: false, endsWithSpace: false },
+		{ word: 'ful ', isCJK: false, endsWithSpace: true },
+		{ word: 'to', isCJK: false, endsWithSpace: false },
+		{ word: 'mor', isCJK: false, endsWithSpace: false },
+		{ word: 'row', isCJK: false, endsWithSpace: false },
+		{ word: '你', isCJK: true, endsWithSpace: false },
+		{ word: '好', isCJK: true, endsWithSpace: false },
+	];
+	const groups = groupKaraokeWords(line);
+	assert.deepEqual(
+		JSON.parse(JSON.stringify(groups.map((g) => g.map((x) => [x.index, x.word.word])))),
+		[
+			[[0, 'beau'], [1, 'ti'], [2, 'ful ']],
+			[[3, 'to'], [4, 'mor'], [5, 'row']],
+			[[6, '你']],
+			[[7, '好']],
+		],
+	);
+});

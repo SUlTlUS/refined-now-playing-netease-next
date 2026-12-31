@@ -284,6 +284,11 @@ body.rnp-karaoke-animation-slide .rnp-lyrics-line {
 		line-height: 1.5;
 		display: flex;
 		flex-wrap: wrap;
+		.rnp-karaoke-word-group {
+			display: inline-flex;
+			flex-wrap: nowrap;
+			align-items: baseline;
+		}
 		.rnp-karaoke-word{
 			margin-top: -0.15em;
 			margin-bottom: -0.15em;

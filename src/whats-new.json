@@ -1,5 +1,11 @@
 [
 	{
+		"version": "3.1.8",
+		"changes": [
+			[ "optimize", "优化英文逐音节歌词换行表现，同一单词的连续音节不再从词中断行", true ]
+		]
+	},
+	{
 		"version": "3.1.7",
 		"changes": [
 			[ "add", "支持自动消费 LyricAligner 同体双版本 amllRaw 数据，完整保留 AMLL 对唱歌词与多语言译文", true ],
