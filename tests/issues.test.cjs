@@ -1202,8 +1202,8 @@ test('parseLyricSourceOrder and serializeLyricSourceOrder normalize all inputs',
 	assert.equal(api.LYRIC_SOURCE_ITEMS.find((item) => item.id === 'aligner')?.label, 'LyricAligner');
 });
 
-test('lyric-provider honors custom lyric-source-order priority', async () => {
-	const runCase = async (orderSetting) => {
+test('lyric-provider delegates lyric source priority to LyricAligner bridge', async () => {
+	const runCase = async (bridgeOrder) => {
 		const window = new EventTarget();
 		const document = new EventTarget();
 		const timers = new Set();
@@ -1217,8 +1217,28 @@ test('lyric-provider honors custom lyric-source-order priority', async () => {
 			}
 		};
 
-		let amllCalls = 0;
+		let alignCalls = 0;
 		const amllApi = load('amll-ttml.js');
+		window.rnpLyricAlignerBridge = {
+			getPriorityOrder: () => bridgeOrder,
+			notifyExternalWordLyrics() {},
+			async alignLyrics({ onUpdate }) {
+				alignCalls += 1;
+				onUpdate({
+					lrc: { lyric: '[00:01.00]AMLL Line' },
+					yrc: { lyric: '[1000,500](1000,500,0)AMLL Line' },
+					amllRaw: {
+						lrc: { lyric: '[00:01.00]AMLL Line' },
+						yrc: { lyric: '[1000,500](1000,500,0)AMLL Line' },
+						tlyric: { lyric: '[00:01.00]AMLL 译文' },
+						tlyricByLang: { 'zh-Hans': '[00:01.00]AMLL 译文' },
+						amllMetaComplete: true,
+						source: { name: 'AMLL TTML DB' },
+					},
+					source: { name: 'AMLL TTML DB' },
+				});
+			},
+		};
 		const api = {
 			getPlayingSongId: () => '12345',
 			getNCMStore: () => ({ getState: () => ({ playing: {} }), subscribe: () => () => {} }),
@@ -1234,25 +1254,11 @@ test('lyric-provider honors custom lyric-source-order priority', async () => {
 			'./amll-ttml.js': {
 				applyDuetMetadata: (lines) => lines,
 				selectTtmlTranslationLyric: amllApi.selectTtmlTranslationLyric,
-				fetchAmllTtmlLyrics: async () => {
-					amllCalls += 1;
-					return {
-						lrc: { lyric: '[00:01.00]AMLL Line' },
-						yrc: { lyric: '[1000,500](1000,500,0)AMLL Line' },
-						tlyric: { lyric: '[00:01.00]AMLL 译文' },
-						tlyricByLang: { 'zh-Hans': '[00:01.00]AMLL 译文' },
-						source: { name: 'AMLL TTML DB' },
-					};
-				},
 			},
-			'./lyric-source-order.js': load('lyric-source-order.js'),
 			'./liblyric/index.ts': { parseLyric },
 			'./local-lyrics.js': {},
 			'./ncm-compat.js': api,
-			'./utils.js': {
-				getSetting: (k, d) => (k === 'lyric-source-order' ? orderSetting : d),
-				cyrb53: (t) => t,
-			},
+			'./utils.js': { getSetting: (_k, d) => d, cyrb53: (t) => t },
 		};
 		load('lyric-provider.js', {
 			window,
@@ -1265,17 +1271,17 @@ test('lyric-provider honors custom lyric-source-order priority', async () => {
 			CustomEvent: class extends Event { constructor(name, init) { super(name); this.detail = init.detail; } },
 		});
 		await flush();
-		return { amllCalls, currentLyrics: window.currentLyrics };
+		return { alignCalls, currentLyrics: window.currentLyrics };
 	};
 
-	// Default order: official YRC wins, AMLL is not fetched
-	const officialFirst = await runCase('["official","amll","aligner"]');
-	assert.equal(officialFirst.amllCalls, 0);
+	// Default order: official YRC wins immediately without invoking alignLyrics
+	const officialFirst = await runCase(['official', 'amll', 'aligner']);
+	assert.equal(officialFirst.alignCalls, 0);
 	assert.equal(officialFirst.currentLyrics.contributors.lyricSource.name, 'NetEase');
 
-	// AMLL first: AMLL overrides official YRC and translation
-	const amllFirst = await runCase('["amll","official","aligner"]');
-	assert.equal(amllFirst.amllCalls, 1);
+	// AMLL first: delegates to LA bridge, which returns amllRaw overriding official YRC and translation
+	const amllFirst = await runCase(['amll', 'official', 'aligner']);
+	assert.equal(amllFirst.alignCalls, 1);
 	assert.equal(amllFirst.currentLyrics.contributors.lyricSource.name, 'AMLL TTML DB');
 	assert.equal(amllFirst.currentLyrics.lyrics[0].dynamicLyric.map((w) => w.word).join(''), 'AMLL Line');
 	assert.equal(amllFirst.currentLyrics.lyrics[0].translatedLyric, 'AMLL 译文');
@@ -1348,7 +1354,7 @@ test('RNPNN prefers custom aligner bridge API over apiIntercepted YRC and shows 
 	assert.equal(window.currentLyrics.lyrics[0].dynamicLyric[0].duration, 300);
 });
 
-test('AMLL TTML DB overrides apiIntercepted YRC, notifies aligner to skip, and never calls alignLyrics', async () => {
+test('pre-injected AMLL TTML DB notifies aligner to skip and never calls alignLyrics', async () => {
 	const window = new EventTarget();
 	const document = new EventTarget();
 	const timers = new Set();
@@ -1380,19 +1386,19 @@ test('AMLL TTML DB overrides apiIntercepted YRC, notifies aligner to skip, and n
 		fetchLyricsBySongId: async () => ({
 			lrc: { lyric: '[00:01.00]你好' },
 			yrc: { lyric: '[1000,600](1000,200,0)你(1200,400,0)好' },
-			source: { name: 'LyricAligner(音素)', externalAligner: true, predicted: true, apiIntercepted: true },
+			amllRaw: {
+				lrc: { lyric: '[00:01.00]你好' },
+				yrc: { lyric: '[1000,600](1000,250,0)你(1250,350,0)好' },
+				amllMetaComplete: true,
+				source: { name: 'AMLL TTML DB' },
+			},
+			source: { name: 'AMLL TTML DB' },
 		}),
 	};
 	const modules = {
 		'./amll-ttml.js': {
 			applyDuetMetadata: (lines) => lines,
-			fetchAmllTtmlLyrics: async () => ({
-				yrc: { lyric: '[1000,600](1000,250,0)你(1250,350,0)好' },
-				lrc: { lyric: '[00:01.00]你好' },
-				source: { name: 'AMLL TTML DB' },
-			}),
 		},
-		'./lyric-source-order.js': load('lyric-source-order.js'),
 		'./liblyric/index.ts': { parseLyric },
 		'./local-lyrics.js': {},
 		'./ncm-compat.js': api,
@@ -1434,17 +1440,24 @@ test('RNPNN honors user-configured priority order from LyricAligner bridge', asy
 		};
 		const listeners = new Map();
 		let alignCalls = 0;
-		let amllCalls = 0;
 		window.rnpLyricAlignerBridge = {
 			version: '0.3.0',
 			getPriorityOrder: () => order,
 			notifyExternalWordLyrics() {},
 			async alignLyrics({ onUpdate }) {
 				alignCalls += 1;
-				onUpdate({
-					yrc: { lyric: '[1000,600](1000,150,0)你(1150,450,0)好' },
-					source: { name: 'LyricAligner(模型)', externalAligner: true },
-				});
+				if (order[0] === 'amll') {
+					onUpdate({
+						yrc: { lyric: '[1000,600](1000,220,0)你(1220,380,0)好' },
+						lrc: { lyric: '[00:01.00]你好' },
+						source: { name: 'AMLL TTML DB' },
+					});
+				} else {
+					onUpdate({
+						yrc: { lyric: '[1000,600](1000,150,0)你(1150,450,0)好' },
+						source: { name: 'LyricAligner(模型)', externalAligner: true },
+					});
+				}
 			},
 		};
 		const api = {
@@ -1457,18 +1470,7 @@ test('RNPNN honors user-configured priority order from LyricAligner bridge', asy
 			}),
 		};
 		const modules = {
-			'./amll-ttml.js': {
-				applyDuetMetadata: (lines) => lines,
-				fetchAmllTtmlLyrics: async () => {
-					amllCalls += 1;
-					return {
-						yrc: { lyric: '[1000,600](1000,220,0)你(1220,380,0)好' },
-						lrc: { lyric: '[00:01.00]你好' },
-						source: { name: 'AMLL TTML DB' },
-					};
-				},
-			},
-			'./lyric-source-order.js': load('lyric-source-order.js'),
+			'./amll-ttml.js': { applyDuetMetadata: (lines) => lines },
 			'./liblyric/index.ts': { parseLyric },
 			'./local-lyrics.js': {},
 			'./ncm-compat.js': api,
@@ -1486,23 +1488,25 @@ test('RNPNN honors user-configured priority order from LyricAligner bridge', asy
 		});
 		listeners.get('Load')();
 		await flush();
-		return { alignCalls, amllCalls, current: window.currentLyrics };
+		return { alignCalls, current: window.currentLyrics };
 	};
 
+	const rOfficial = await runWithOrder(['official', 'amll', 'aligner']);
+	assert.equal(rOfficial.alignCalls, 0);
+	assert.equal(rOfficial.current.lyrics[0].dynamicLyric[0].duration, 300);
+
 	const rAmll = await runWithOrder(['amll', 'official', 'aligner']);
-	assert.equal(rAmll.amllCalls, 1);
-	assert.equal(rAmll.alignCalls, 0);
+	assert.equal(rAmll.alignCalls, 1);
 	assert.equal(rAmll.current.contributors.lyricSource.name, 'AMLL TTML DB');
 	assert.equal(rAmll.current.lyrics[0].dynamicLyric[0].duration, 220);
 
 	const rAligner = await runWithOrder(['aligner', 'official', 'amll']);
 	assert.equal(rAligner.alignCalls, 1);
-	assert.equal(rAligner.amllCalls, 0);
 	assert.equal(rAligner.current.contributors.lyricSource.name, 'LyricAligner(模型)');
 	assert.equal(rAligner.current.lyrics[0].dynamicLyric[0].duration, 150);
 });
 
-test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly when amllMetaComplete', async () => {
+test('pre-injected AMLL lyrics reuse amllRaw and amllMetaComplete directly with zero extra fetches', async () => {
 	const runCase = async (preInjected) => {
 		const window = new EventTarget();
 		const document = new EventTarget();
@@ -1519,7 +1523,6 @@ test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly 
 
 		const listeners = new Map();
 		let alignCalls = 0;
-		let amllCalls = 0;
 		const notified = [];
 		window.rnpLyricAlignerBridge = {
 			version: '0.3.0',
@@ -1538,20 +1541,7 @@ test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly 
 			'./amll-ttml.js': {
 				applyDuetMetadata: amllApi.applyDuetMetadata,
 				selectTtmlTranslationLyric: amllApi.selectTtmlTranslationLyric,
-				fetchAmllTtmlLyrics: async () => {
-					amllCalls += 1;
-					return {
-						lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
-						yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
-						tlyric: { lyric: '[00:01.00]简体' },
-						tlyricByLang: { 'zh-Hans': '[00:01.00]简体', ja: '[00:01.00]日本語' },
-						duetTimes: [3000],
-						duetEntries: [{ time: 3000, text: 'Duet' }],
-						source: { name: 'AMLL TTML DB' },
-					};
-				},
 			},
-			'./lyric-source-order.js': load('lyric-source-order.js'),
 			'./liblyric/index.ts': { parseLyric },
 			'./local-lyrics.js': {},
 			'./ncm-compat.js': api,
@@ -1570,23 +1560,32 @@ test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly 
 
 		listeners.get('Load')();
 		await flush();
-		return { amllCalls, alignCalls, notified, current: window.currentLyrics };
+		return { alignCalls, notified, current: window.currentLyrics };
 	};
 
-	// Incomplete pre-injected AMLL (no amllMetaComplete) is NOT trusted; RNPNN fetches its own TTML
-	const incomplete = await runCase({
-		lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
-		yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+	// Dual-version pre-injected AMLL (downgraded standard fields + amllRaw) upgrades to full duet & multi-lang translation
+	const dual = await runCase({
+		lrc: { lyric: '[00:01.00]LeadDuet' },
+		yrc: { lyric: '[1000,1000](1000,500,0)Lead(1500,500,0)Duet' },
 		tlyric: { lyric: '[00:01.00]繁體 / 日本語' },
+		amllRaw: {
+			lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+			yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+			tlyric: { lyric: '[00:01.00]简体' },
+			tlyricByLang: { 'zh-Hans': '[00:01.00]简体', ja: '[00:01.00]日本語' },
+			duetTimes: [3000],
+			duetEntries: [{ time: 3000, text: 'Duet' }],
+			amllMetaComplete: true,
+			source: { name: 'AMLL TTML DB' },
+		},
 		source: { name: 'AMLL TTML DB' },
 	});
-	assert.equal(incomplete.amllCalls, 1);
-	assert.equal(incomplete.alignCalls, 0);
-	assert.ok(incomplete.notified.length >= 1);
-	const incLines = incomplete.current.lyrics.filter((l) => l.originalLyric !== '');
-	assert.equal(incLines[0].isDuet, undefined);
-	assert.equal(incLines[1].isDuet, true);
-	assert.equal(incLines[0].translatedLyric, '简体');
+	assert.equal(dual.alignCalls, 0);
+	assert.ok(dual.notified.length >= 1);
+	const dualLines = dual.current.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(dualLines[0].isDuet, undefined);
+	assert.equal(dualLines[1].isDuet, true);
+	assert.equal(dualLines[0].translatedLyric, '简体');
 
 	// Complete pre-injected AMLL (amllMetaComplete: true) is reused directly with zero extra fetches
 	const complete = await runCase({
@@ -1599,7 +1598,6 @@ test('pre-injected AMLL lyrics are bypassed when incomplete and reused directly 
 		amllMetaComplete: true,
 		source: { name: 'AMLL TTML DB' },
 	});
-	assert.equal(complete.amllCalls, 0);
 	assert.equal(complete.alignCalls, 0);
 	const compLines = complete.current.lyrics.filter((l) => l.originalLyric !== '');
 	assert.equal(compLines[0].isDuet, undefined);
@@ -1624,8 +1622,22 @@ test('late Redux dispatch does not overwrite resolved AMLL source and official l
 	const listeners = new Map();
 	let songId = '88888';
 	let fetchResult = {
-		lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
-		source: undefined,
+		lrc: { lyric: '[00:01.00]LeadDuet' },
+		yrc: { lyric: '[1000,1000](1000,500,0)Lead(1500,500,0)Duet' },
+		amllRaw: {
+			lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+			yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+			tlyric: { lyric: '[00:01.00]主唱\n[00:03.00]对唱' },
+			tlyricByLang: {
+				'zh-Hans': '[00:01.00]主唱\n[00:03.00]对唱',
+				ja: '[00:01.00]リード\n[00:03.00]デュエット',
+			},
+			duetTimes: [3000],
+			duetEntries: [{ time: 3000, text: 'Duet' }],
+			amllMetaComplete: true,
+			source: { name: 'AMLL TTML DB' },
+		},
+		source: { name: 'AMLL TTML DB' },
 	};
 	const amllApi = load('amll-ttml.js');
 	const api = {
@@ -1638,15 +1650,7 @@ test('late Redux dispatch does not overwrite resolved AMLL source and official l
 		'./amll-ttml.js': {
 			applyDuetMetadata: amllApi.applyDuetMetadata,
 			selectTtmlTranslationLyric: amllApi.selectTtmlTranslationLyric,
-			fetchAmllTtmlLyrics: async () => ({
-				lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
-				yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
-				duetTimes: [3000],
-				duetEntries: [{ time: 3000, text: 'Duet' }],
-				source: { name: 'AMLL TTML DB' },
-			}),
 		},
-		'./lyric-source-order.js': load('lyric-source-order.js'),
 		'./liblyric/index.ts': { parseLyric },
 		'./local-lyrics.js': {},
 		'./ncm-compat.js': api,
@@ -1666,6 +1670,10 @@ test('late Redux dispatch does not overwrite resolved AMLL source and official l
 	listeners.get('Load')();
 	await flush();
 	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'AMLL TTML DB');
+	const initialAmllLines = window.currentLyrics.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(initialAmllLines.length, 2, 'must upgrade intercepted API payload using amllRaw');
+	assert.equal(initialAmllLines[1].isDuet, true);
+	assert.equal(initialAmllLines[0].translatedLyric, '主唱');
 
 	// Late bare NetEase Redux lyric action must not clobber AMLL source or duet metadata
 	window.rnpDispatchHook({
@@ -1687,4 +1695,38 @@ test('late Redux dispatch does not overwrite resolved AMLL source and official l
 	});
 	await flush();
 	assert.equal(window.currentLyrics.contributors.lyricSource.name, '网易云音乐');
+
+	// alignLyrics onUpdate carrying amllRaw also upgrades to duet + tlyricByLang
+	songId = '77777';
+	fetchResult = {
+		lrc: { lyric: '[00:01.00]Lead' },
+		source: undefined,
+	};
+	window.rnpLyricAlignerBridge = {
+		getPriorityOrder: () => ['official', 'amll', 'kugou', 'qq', 'aligner'],
+		alignLyrics: async ({ onUpdate }) => {
+			onUpdate({
+				lrc: { lyric: '[00:01.00]LeadDuet' },
+				yrc: { lyric: '[1000,1000](1000,500,0)Lead(1500,500,0)Duet' },
+				amllRaw: {
+					lrc: { lyric: '[00:01.00]Lead\n[00:03.00]Duet' },
+					yrc: { lyric: '[1000,500](1000,500,0)Lead\n[3000,500](3000,500,0)Duet' },
+					tlyric: { lyric: '[00:01.00]主唱\n[00:03.00]对唱' },
+					tlyricByLang: { 'zh-Hans': '[00:01.00]主唱\n[00:03.00]对唱' },
+					duetTimes: [3000],
+					duetEntries: [{ time: 3000, text: 'Duet' }],
+					amllMetaComplete: true,
+					source: { name: 'AMLL TTML DB' },
+				},
+				source: { name: 'AMLL TTML DB' },
+			});
+		},
+	};
+	listeners.get('Load')();
+	await flush();
+	assert.equal(window.currentLyrics.contributors.lyricSource.name, 'AMLL TTML DB');
+	const callbackLines = window.currentLyrics.lyrics.filter((l) => l.originalLyric !== '');
+	assert.equal(callbackLines.length, 2, 'alignLyrics onUpdate must upgrade via amllRaw');
+	assert.equal(callbackLines[1].isDuet, true);
+	assert.equal(callbackLines[1].translatedLyric, '对唱');
 });
