@@ -1,15 +1,10 @@
 [
 	{
-		"version": "3.1.8",
-		"changes": [
-			[ "optimize", "优化英文逐音节歌词换行表现，同一单词的连续音节不再从词中断行", true ]
-		]
-	},
-	{
 		"version": "3.1.7",
 		"changes": [
 			[ "add", "支持自动消费 LyricAligner 同体双版本 amllRaw 数据，完整保留 AMLL 对唱歌词与多语言译文", true ],
 			[ "optimize", "将第三方逐字歌词源统一交由 LyricAligner 管理，精简内置 AMLL 抓取与歌词源优先级设置（保留「译文语言优先」与「对唱歌词」）", true ],
+			[ "optimize", "优化英文逐音节歌词换行表现，同一单词的连续音节不再从词中断行", true ],
 			[ "fix", "修复歌词来源标签被延迟到达的 Redux 状态覆盖的问题", false ]
 		]
 	},
