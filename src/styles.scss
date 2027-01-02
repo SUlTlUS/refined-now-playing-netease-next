@@ -107,7 +107,7 @@
 		scroll-snap-align: start;
 	}
 	.g-singlec-ct .n-single .sd { // album container
-		width: clamp(200px, 20vw, 500px);
+		width: clamp(200px, 22vw, 540px);
 		margin: 0;
 		margin-left: 50px;
 	}
@@ -570,12 +570,12 @@ body:not(.rnp-idle) {
 	position: relative;
 	display: grid;
 	grid-template-columns: minmax(240px, var(--rnp-v3-side-width, clamp(280px, 30vw, 420px))) minmax(320px, 1fr);
-	column-gap: clamp(24px, 3vw, 48px);
+	column-gap: clamp(24px, 3.5vw, 68px);
 	width: 100%;
 	max-width: none !important;
 	height: 100%;
 	margin: 0 !important;
-	padding: var(--rnp-v3-page-padding) clamp(24px, 4vw, 48px) var(--rnp-v3-page-padding);
+	padding: var(--rnp-v3-page-padding) clamp(24px, 5vw, 160px) var(--rnp-v3-page-padding);
 	box-sizing: border-box;
 	align-items: stretch;
 }
@@ -593,11 +593,16 @@ body:not(.rnp-idle) {
 	height: 100%;
 }
 
+body:not(.vertical-align-middle):not(.song-info-only) #rnp-view .g-single-track .g-singlec-ct .n-single .rnp-v3-side {
+	padding-bottom: clamp(16px, 3.5vh, 48px);
+	box-sizing: border-box;
+}
+
 #rnp-view .g-single-track .content {
 	position: relative;
 	bottom: auto;
-	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 20vw, 500px)));
-	max-width: var(--rnp-v3-cover-width, clamp(200px, 20vw, 500px));
+	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 22vw, 540px)));
+	max-width: var(--rnp-v3-cover-width, clamp(200px, 22vw, 540px));
 	height: auto !important;
 	margin-left: var(--rnp-v3-side-offset-x, var(--rnp-v3-side-inset, 16px));
 	gap: clamp(10px, 1.2vh, 18px);
@@ -611,8 +616,8 @@ body:not(.rnp-idle) {
 }
 
 #rnp-view .g-single-track .g-singlec-ct .n-single .sd {
-	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 20vw, 500px)));
-	max-width: var(--rnp-v3-cover-width, clamp(200px, 20vw, 500px));
+	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 22vw, 540px)));
+	max-width: var(--rnp-v3-cover-width, clamp(200px, 22vw, 540px));
 	margin: 0 0 0 var(--rnp-v3-side-offset-x, var(--rnp-v3-side-inset, 16px));
 	opacity: 0;
 	transform: translate3d(0, 28px, 0);
@@ -621,7 +626,7 @@ body:not(.rnp-idle) {
 }
 
 #rnp-view .g-single-track .g-singlec-ct .n-single .mn {
-	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 20vw, 500px)));
+	width: min(100%, var(--rnp-v3-cover-width, clamp(200px, 22vw, 540px)));
 	max-width: 100%;
 	min-width: 0;
 	display: flex;

@@ -845,10 +845,14 @@ const applyV3LyricPageAlignment = () => {
 		return;
 	}
 
-	const availableHeight = sideEl?.clientHeight || wrapRect.height;
+	const sideStyle = sideEl ? window.getComputedStyle(sideEl) : null;
+	const sidePadY = sideStyle
+		? ((parseFloat(sideStyle.paddingTop) || 0) + (parseFloat(sideStyle.paddingBottom) || 0))
+		: 0;
+	const availableHeight = Math.max(0, (sideEl?.clientHeight || wrapRect.height) - sidePadY);
 	const contentHeight = contentEl ? contentEl.getBoundingClientRect().height : 0;
-	const sideGap = sideEl
-		? (parseFloat(window.getComputedStyle(sideEl).rowGap || window.getComputedStyle(sideEl).gap) || 16)
+	const sideGap = sideStyle
+		? (parseFloat(sideStyle.rowGap || sideStyle.gap) || 16)
 		: 16;
 	const maxCoverByHeight = Math.max(140, Math.floor(availableHeight - contentHeight - sideGap));
 	const effectiveCoverWidth = Math.min(coverRect.width, maxCoverByHeight);
@@ -858,16 +862,25 @@ const applyV3LyricPageAlignment = () => {
 		page.style.setProperty('--rnp-v3-cover-width', nextCoverWidthProp);
 	}
 
-	const sideInset = Math.round(Math.min(Math.max(wrapRect.width * 0.018, 12), 20));
-	const minLyricWidth = Math.min(520, Math.max(360, wrapRect.width * 0.4));
-	const preferredSideWidth = effectiveCoverWidth * 1.7;
-	const maxSideWidth = Math.max(effectiveCoverWidth + 24, wrapRect.width - minLyricWidth);
+	const wrapStyle = window.getComputedStyle(wrap);
+	const wrapPadLeft = parseFloat(wrapStyle.paddingLeft) || 0;
+	const wrapPadRight = parseFloat(wrapStyle.paddingRight) || 0;
+	const wrapColGap = parseFloat(wrapStyle.columnGap) || 0;
+	const innerWidth = Math.max(0, wrapRect.width - wrapPadLeft - wrapPadRight);
+	const sideInset = Math.round(Math.min(Math.max(wrapRect.width * 0.018, 12), 36));
+	const minLyricWidth = Math.min(520, Math.max(360, innerWidth * 0.44));
+	const preferredSideWidth = Math.max(effectiveCoverWidth * 1.65, innerWidth * 0.42);
+	const minSideWidth = effectiveCoverWidth + sideInset;
+	const maxSideWidth = Math.max(minSideWidth, innerWidth - wrapColGap - minLyricWidth);
 	const sideWidth = Math.max(
-		effectiveCoverWidth + 24,
+		minSideWidth,
 		Math.min(maxSideWidth, preferredSideWidth),
 	);
-	const leftOffset = Math.round(Math.min(sideInset, Math.max(sideWidth - effectiveCoverWidth, 0)));
-	const centerOffset = Math.round(Math.max((sideWidth - effectiveCoverWidth) / 2, 0));
+	const leftSpace = Math.max(0, wrapRect.left) + wrapPadLeft;
+	const idealCenterOffset = Math.round((sideWidth + wrapColGap - effectiveCoverWidth - leftSpace) / 2);
+	const maxCenterOffset = Math.max(0, Math.round(sideWidth - effectiveCoverWidth));
+	const centerOffset = Math.max(0, Math.min(maxCenterOffset, idealCenterOffset));
+	const leftOffset = Math.round(Math.min(sideInset, centerOffset));
 	const sideOffsetX = document.body.classList.contains('horizontal-align-center')
 		? centerOffset
 		: leftOffset;
