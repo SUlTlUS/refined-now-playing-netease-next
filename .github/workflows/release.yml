@@ -8,11 +8,6 @@ on:
         required: false
         default: ''
         type: string
-      sync_dist:
-        description: 'Commit and push updated src/manifest.json and dist/ back to branch'
-        required: false
-        default: true
-        type: boolean
       prerelease:
         description: 'Mark release as prerelease'
         required: false
@@ -129,24 +124,6 @@ jobs:
           done
           (cd dist && zip -r "../${ASSET_NAME}" main.js manifest.json preview.webp)
 
-      - name: Sync src/manifest.json and dist/ back to branch
-        id: sync
-        if: ${{ inputs.sync_dist }}
-        env:
-          VERSION: ${{ steps.meta.outputs.version }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/manifest.json dist/
-          if git diff --cached --quiet; then
-            echo "No changes to sync in src/manifest.json or dist/"
-          else
-            git commit -m "chore(release): v${VERSION}"
-            git push origin "HEAD:${REF_NAME}"
-          fi
-          echo "target_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -155,7 +132,7 @@ jobs:
           ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
           HAS_NOTES: ${{ steps.meta.outputs.has_notes }}
           PRERELEASE: ${{ inputs.prerelease }}
-          TARGET_SHA: ${{ steps.sync.outputs.target_sha || github.sha }}
+          TARGET_SHA: ${{ github.sha }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET_NAME" --clobber
