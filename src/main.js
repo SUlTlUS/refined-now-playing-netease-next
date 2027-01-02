@@ -60,6 +60,7 @@ import {
 	triggerNativeWindowAction,
 } from './window-controls.js';
 import { createSettingsMenuController } from './settings-menu.js';
+import { initNcmSystemTheme } from './ncm-system-theme.js';
 
 const PLUGIN_VERSION = String(
 	manifest?.version
@@ -1900,6 +1901,7 @@ plugin.onLoad(async (p) => {
 	const systemDarkmodeMedia = window.matchMedia('(prefers-color-scheme: dark)');
 	systemDarkmodeMedia.addEventListener('change', () => { toggleSystemDarkmodeClass(systemDarkmodeMedia); });
 	toggleSystemDarkmodeClass(systemDarkmodeMedia);
+	initNcmSystemTheme();
 
 	// Idle detection (only active while lyric page is open)
 	const IdleThreshold = 1.5 * 1000;
